@@ -1,0 +1,47 @@
+{
+  "_comment": [
+    "Claude Code config for the test fixture.",
+    "The PreToolUse hook below shells out to jq on every tool call. That is why",
+    "jq is in packages.yml, and it is the case the 'every tool we configure is",
+    "installed' rule exists for: a missing shell tool no-ops quietly behind a",
+    "`command -v` guard, but a missing hook tool breaks every session on a new",
+    "machine. lint-config.sh reads this file, finds jq, and checks packages.yml",
+    "for it — so the rule has something real to bite.",
+    "Plugins are deliberately not vendored: this file declares them and Claude",
+    "reinstalls them from their sources."
+  ],
+  "permissions": {
+    "allow": [
+      "Read",
+      "Glob",
+      "Grep",
+      "Bash(ls:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)"
+    ],
+    "deny": [
+      "Read(**/*.pem)",
+      "Read(~/.ssh/**)"
+    ],
+    "defaultMode": "plan"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -e '.tool_input.command | length < 4096'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "bash \"$HOME/.claude/statusline-command.sh\""
+  },
+  "alwaysThinkingEnabled": true
+}

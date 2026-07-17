@@ -1,0 +1,13 @@
+# Managed by nodramas. Edit it in the config repo, not here.
+#
+# No absolute home paths: these files are copied onto machines with a different
+# username, so anything baked in works on exactly one of them. Use ~ — git
+# expands it, including in user.signingkey. tests/lint-config.sh checks.
+[init]
+	defaultBranch = main
+[core]
+	excludesfile = ~/.config/git/ignore
+[push]
+	autoSetupRemote = true
+[pull]
+	rebase = true

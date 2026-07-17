@@ -1,0 +1,27 @@
+# What the engine would install with Homebrew, for the fixture.
+#
+# Short on purpose: the suite skips the packages role, because installing a pile
+# of formulae tests Homebrew rather than this repo. What this list is really for
+# is the other side of the "every tool we configure is installed" rule —
+# lint-config.sh reads it and checks that everything the fixture's config invokes
+# is in here.
+#
+#   zsh      every config in here is written for it, and Linux does not ship it.
+#   jq       agents/claude/settings.json runs it from a PreToolUse hook, on every
+#            single tool call. That is the case the rule exists for: a missing
+#            shell tool no-ops quietly, a missing hook tool breaks every session.
+#   git      the fixture ships a gitconfig.
+#   neovim   the fixture ships dotfiles/nvim/. Listed under the formula's name,
+#            not the directory's — the rule knows nvim -> neovim, and this entry
+#            is what keeps that mapping honest.
+homebrew:
+  formulae:
+    - zsh
+    - jq
+    - git
+    - neovim
+
+  # macOS only — Linuxbrew has no cask support, and the packages role skips these
+  # on Linux. Empty here: a cask would only ever be installed on half the
+  # platforms the suite runs on.
+  casks: []

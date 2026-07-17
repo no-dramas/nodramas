@@ -1,0 +1,90 @@
+---
+# The harness itself, before its config. Claude Code is not a brew formula here
+# on purpose: the native installer puts it in ~/.local/bin and Claude keeps
+# itself updated from there. The homebrew cask exists but lags behind, and having
+# both means the one on PATH shadows the other and silently stops updating —
+# exactly what happened to herdr on this machine.
+#
+# Only installed when missing. Never re-run: `claude update` is Claude's job.
+# The explicit PATH is load-bearing. Ansible's shell is not your login shell: it
+# never sourced ~/.config/shell, so ~/.local/bin — where the installer puts claude
+# — is not on its PATH. Without this, the check fails on a machine that HAS Claude,
+# and the playbook reinstalls it on every single run.
+- name: Check for Claude Code
+  ansible.builtin.shell: command -v claude
+  environment:
+    PATH: "{{ home_dir }}/.local/bin:{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
+  register: claude_check
+  changed_when: false
+  failed_when: false
+
+- name: Install Claude Code
+  ansible.builtin.shell: curl -fsSL https://claude.ai/install.sh | bash
+  when: claude_check.rc != 0
+  changed_when: true
+
+- name: Ensure ~/.agents and ~/.claude exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ agents_home }}"
+    - "{{ claude_home }}"
+
+# Copying onto a symlink writes THROUGH it — into this repo — instead of
+# replacing it. Unlink the destinations the old symlink-based layout created,
+# then copy real files over the top. A no-op once a machine has run this version.
+# The two symlinks we still want (CLAUDE.md, skills) are created further down and
+# are not in these lists, so they are never touched here.
+- name: Check what is at each destination
+  ansible.builtin.stat:
+    path: "{{ item.dest }}"
+  loop: "{{ agents_files + agents_trees + claude_files + claude_trees }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: agents_existing
+
+- name: Remove symlinks left by the old symlink-based layout
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ agents_existing.results }}"
+  loop_control:
+    label: "{{ item.stat.path | default('') }}"
+  when:
+    - item.stat.exists
+    - item.stat.islnk
+
+- name: Copy agent config files into place
+  ansible.builtin.copy:
+    src: "{{ agents_dir }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('preserve') }}"
+    local_follow: false
+  loop: "{{ agents_files + claude_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Copy agent config directories into place
+  ansible.builtin.include_tasks: "{{ repo_root }}/roles/common/tasks/sync_tree.yml"
+  loop: "{{ agents_trees + claude_trees }}"
+  loop_control:
+    loop_var: tree
+    label: "{{ tree.dest }}"
+  vars:
+    tree_root: "{{ agents_dir }}"
+
+# Claude looks for ~/.claude/CLAUDE.md and ~/.claude/skills; both are shared with
+# every other harness, so point them at the copies in ~/.agents rather than
+# keeping two copies in sync. These links resolve inside $HOME — nothing here
+# depends on this repo still being checked out.
+- name: Point Claude at the shared agent config
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    state: link
+    force: true
+  loop: "{{ claude_symlinks }}"
+  loop_control:
+    label: "{{ item.dest }} -> {{ item.src }}"

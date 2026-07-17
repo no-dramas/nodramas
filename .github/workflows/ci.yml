@@ -1,0 +1,97 @@
+name: CI
+
+# Needs no secrets and no private repo, and must stay that way. This repo is the
+# engine: it ships nothing that lands in a $HOME. Everything below runs against
+# tests/fixtures/config, a small real config repo checked in beside it. If CI
+# ever needs someone's private config, the engine/config split has failed.
+#
+# A GitHub runner is exactly what this repo is for: a machine that has never seen
+# it. So the integration jobs skip the container and run the real bootstrap
+# against the runner's own $HOME — natively, on both platforms, no emulation.
+#
+# macOS is not a proxy for Linux and Linux is not a proxy for macOS. Four bugs in
+# this repo passed on one and failed on the other; that is the whole reason both
+# runners are here.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install what the static checks need
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck zsh
+          python3 -m pip install --quiet pyyaml ansible-core
+          ansible-galaxy collection install community.general
+
+      # The engine's own rules: syntax, and that it still ships no config.
+      - run: tests/lint.sh
+
+      # The data rules, against the fixture — the only config this pipeline has
+      # or should have. Pointing it at a private repo is a local convenience and
+      # deliberately not something CI can do.
+      - run: tests/lint-config.sh tests/fixtures/config
+
+  integration:
+    name: Integration (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Don't cancel macOS because Linux failed. Which platform broke, and
+      # whether it broke on only one, is the most useful thing on the page.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      # zsh is what every config here is written for. macOS runners ship it;
+      # Linux runners do not. The packages role would install it, but the suite
+      # skips that role (installing 30 formulae tests Homebrew, not this repo),
+      # so put it in the way tests/Dockerfile does.
+      - name: Install zsh
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+          # The runner image leaves /usr/share/zsh world-writable. oh-my-zsh's
+          # compaudit then refuses to load any completions from it and prints a
+          # wall of warnings on every shell start. That is a broken machine, not
+          # a broken config — fix the machine. Disabling the check with
+          # ZSH_DISABLE_COMPFIX would hide a genuinely insecure directory on a
+          # real one.
+          sudo chmod -R go-w /usr/share/zsh
+
+      # The suite rewrites $HOME. On a runner that is the point — it's throwaway —
+      # but it means the checkout must not also be the thing under test, so tell
+      # cases.sh where the repo is rather than letting it assume ~/nodramas.
+      - name: Run the suite
+        env:
+          NODRAMAS_REPO: ${{ github.workspace }}
+        run: tests/cases.sh
+
+      # A failed run leaves the evidence in $HOME and in the backup repo. Without
+      # this you get an assertion name and nothing to debug it with.
+      - name: On failure, show what the machine actually looks like
+        if: failure()
+        run: |
+          echo "::group::$HOME"
+          ls -la "$HOME" "$HOME/.config" "$HOME/.agents" "$HOME/.claude" 2>/dev/null || true
+          echo "::endgroup::"
+          echo "::group::backup repo"
+          git -C "$HOME/.dotfiles-backup" log --oneline 2>/dev/null || echo "no backup repo"
+          echo "::endgroup::"
+          echo "::group::last playbook run"
+          cd "$GITHUB_WORKSPACE" && ansible-playbook playbooks/main.yml --tags dotfiles,agents 2>&1 | tail -40 || true
+          echo "::endgroup::"

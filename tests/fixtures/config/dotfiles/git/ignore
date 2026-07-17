@@ -1,0 +1,5 @@
+# Global gitignore. Lands at ~/.config/git/ignore, which is a dest whose parent
+# directory the engine has to create — that is what this entry is really testing.
+.DS_Store
+*.swp
+.direnv/

@@ -1,0 +1,114 @@
+---
+# Snapshots every path this playbook is about to touch into a standalone git
+# repo (~/.dotfiles-backup), and commits, BEFORE any role overwrites it. The
+# dotfiles and agents roles COPY files into place, so a run genuinely replaces
+# whatever was there — this snapshot is what makes that safe. If a later role,
+# or a bad config in this repo, mangles something, the previous state is one
+# `git checkout` away, with full history across every run.
+
+# The manifest is already loaded: preflight runs before this role and reads it
+# from the config repo, having first checked it says what it must. That is also
+# what keeps this role honest — it backs up whatever the manifest names, so a new
+# entry over there is snapshotted here without anyone remembering to add it.
+
+# claude_symlinks are not listed: they point at paths already captured here
+# (~/.agents/AGENTS.md, ~/.agents/skills), and cp -RL would store the contents
+# a second time under ~/.claude.
+- name: Collect every destination the playbook manages
+  ansible.builtin.set_fact:
+    backup_targets: >-
+      {{
+        (dotfiles_files + dotfiles_trees
+         + agents_files + agents_trees + claude_files + claude_trees)
+        | map(attribute='dest') | list
+      }}
+
+- name: Ensure the backup repo exists
+  ansible.builtin.file:
+    path: "{{ backup_dir }}"
+    state: directory
+    mode: "0700"
+
+- name: Initialise the backup repo
+  ansible.builtin.command:
+    cmd: git init -q -b main
+    chdir: "{{ backup_dir }}"
+    creates: "{{ backup_dir }}/.git"
+
+# cp -RL dereferences: on a re-run the destinations are already symlinks into
+# this repo, and we want the *content* recorded, not the link.
+- name: Snapshot the current state of every managed path
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      shopt -s dotglob
+      src="{{ item }}"
+      [[ -e "$src" ]] || exit 0
+      rel="${src#{{ home_dir }}/}"
+      dst="{{ backup_dir }}/${rel}"
+      mkdir -p "$(dirname "$dst")"
+      rm -rf "$dst"
+      cp -RL "$src" "$dst"
+  loop: "{{ backup_targets }}"
+  loop_control:
+    label: "{{ item }}"
+  # Staging into the working tree is not itself a change worth reporting — the
+  # commit task below is what decides whether anything actually differed.
+  changed_when: false
+
+- name: Record what this snapshot came from
+  ansible.builtin.copy:
+    dest: "{{ backup_dir }}/README.md"
+    mode: "0644"
+    content: |
+      # dotfiles backup
+
+      Automatic snapshots taken by the `backup` role in nodramas, immediately
+      before each playbook run rewrites anything. Every commit is the state of
+      the managed dotfiles just *before* a run.
+
+      Restore a single file:
+
+          git -C ~/.dotfiles-backup log --oneline
+          cp ~/.dotfiles-backup/.zshrc ~/.zshrc          # latest snapshot
+          git -C ~/.dotfiles-backup show <sha>:.zshrc    # any older one
+
+      Restore everything from a given snapshot:
+
+          git -C ~/.dotfiles-backup checkout <sha> -- .
+          rsync -a --exclude .git --exclude README.md ~/.dotfiles-backup/ ~/
+
+      Paths are stored relative to `$HOME`. Symlinks are dereferenced, so these
+      are real files, not links back into the nodramas repo.
+
+- name: Commit the snapshot
+  ansible.builtin.shell:
+    executable: /bin/bash
+    cmd: |
+      set -euo pipefail
+      cd "{{ backup_dir }}"
+      git add -A
+      # Nothing changed since the last run — don't make an empty commit.
+      if git diff --cached --quiet; then
+        echo "NOCHANGE"
+        exit 0
+      fi
+      # gpgsign=false is load-bearing, not belt-and-braces: this playbook installs
+      # a ~/.gitconfig that turns on SSH commit signing, and this commit inherits
+      # it. On a machine whose signing key isn't in place yet — a new one, exactly
+      # when backups matter most — signing fails and takes the snapshot with it.
+      # The backup repo is local and never pushed; nothing here needs a signature.
+      git -c commit.gpgsign=false \
+          -c user.name="nodramas" -c user.email="nodramas@localhost" \
+          commit -q -m "snapshot before playbook run {{ ansible_facts['date_time']['iso8601'] }}"
+      echo "COMMITTED"
+  register: backup_commit
+  changed_when: "'COMMITTED' in backup_commit.stdout"
+
+- name: Report where the backup lives
+  ansible.builtin.debug:
+    msg: >-
+      Snapshot {{ 'committed to' if 'COMMITTED' in backup_commit.stdout
+      else 'already current in' }} {{ backup_dir }} —
+      restore with: git -C {{ backup_dir }} log --oneline

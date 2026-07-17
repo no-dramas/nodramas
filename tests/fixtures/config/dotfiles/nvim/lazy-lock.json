@@ -1,0 +1,4 @@
+{
+  "_comment": "A stand-in for the lockfile nvim's plugin manager writes back into its own config dir on :Lazy update. It is why the nvim tree is deployed with prune: false — the copy already resets it to what this repo pins, and deleting files nvim put there is a step too far.",
+  "lazy.nvim": { "branch": "main", "commit": "0000000000000000000000000000000000000000" }
+}

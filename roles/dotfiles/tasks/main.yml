@@ -1,0 +1,87 @@
+---
+# Everything this role installs is zsh config, and the oh-my-zsh installer needs
+# a zsh to run against. macOS ships one; Linux does not. The packages role
+# installs it (packages.yml), so the only way to get here without zsh is to skip
+# that role — fail with something you can act on rather than oh-my-zsh's
+# "Zsh is not installed" three tasks later.
+# shell, not command: `command -v` is a shell builtin, and the command module
+# does not run one — it would fail looking for a binary called `command`, and
+# report zsh missing on a machine that has it.
+- name: Check for zsh
+  ansible.builtin.shell: command -v zsh
+  register: zsh_check
+  changed_when: false
+  failed_when: false
+
+- name: Fail early if zsh is missing
+  ansible.builtin.fail:
+    msg: >-
+      zsh is not installed, and this role only writes zsh config. It is in
+      packages.yml — run the packages role (drop --skip-tags packages), or
+      install it yourself with `brew install zsh`.
+  when: zsh_check.rc != 0
+
+# oh-my-zsh goes in before ~/.zshrc is written. --keep-zshrc stops the installer
+# writing a ~/.zshrc of its own, which would otherwise land on top of ours.
+- name: Check for oh-my-zsh
+  ansible.builtin.stat:
+    path: "{{ home_dir }}/.oh-my-zsh"
+  register: oh_my_zsh
+
+- name: Install oh-my-zsh
+  ansible.builtin.shell: >
+    sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+    "" --unattended --keep-zshrc
+  when: not oh_my_zsh.stat.exists
+  changed_when: true
+
+- name: Ensure parent directories exist
+  ansible.builtin.file:
+    path: "{{ item.dest | dirname }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ dotfiles_files + dotfiles_trees }}"
+  loop_control:
+    label: "{{ item.dest | dirname }}"
+
+# Migration off the old symlink-based layout, and a guard in general: copying
+# onto a symlink writes THROUGH it — into this repo — instead of replacing it.
+# Unlink first, then copy a real file over the top. A no-op once a machine has
+# run this version, so it stays idempotent.
+- name: Check what is at each destination
+  ansible.builtin.stat:
+    path: "{{ item.dest }}"
+  loop: "{{ dotfiles_files + dotfiles_trees }}"
+  loop_control:
+    label: "{{ item.dest }}"
+  register: dotfiles_existing
+
+- name: Remove symlinks left by the old symlink-based layout
+  ansible.builtin.file:
+    path: "{{ item.stat.path }}"
+    state: absent
+  loop: "{{ dotfiles_existing.results }}"
+  loop_control:
+    label: "{{ item.stat.path | default('') }}"
+  when:
+    - item.stat.exists
+    - item.stat.islnk
+
+- name: Copy dotfiles into place
+  ansible.builtin.copy:
+    src: "{{ dotfiles_dir }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode | default('preserve') }}"
+    local_follow: false
+  loop: "{{ dotfiles_files }}"
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Copy dotfile directories into place
+  ansible.builtin.include_tasks: "{{ repo_root }}/roles/common/tasks/sync_tree.yml"
+  loop: "{{ dotfiles_trees }}"
+  loop_control:
+    loop_var: tree
+    label: "{{ tree.dest }}"
+  vars:
+    tree_root: "{{ dotfiles_dir }}"

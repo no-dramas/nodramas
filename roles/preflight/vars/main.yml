@@ -1,0 +1,42 @@
+---
+# The contract, in one place. playbooks/requirements.yml prints it and the tasks
+# enforce it, so the two cannot describe different things.
+#
+# This is engine data, not config: it says what a config repo must look like, not
+# what any particular one contains.
+
+preflight_required_files:
+  - config.yml
+  - packages.yml
+
+# Entries here name a file inside the config repo, so their `src` must exist.
+#
+# A `src` is relative to the half of the config repo its key belongs to, not to
+# the repo root: dotfiles_* resolve under dotfiles/, the agent keys under
+# agents/. That is exactly what dotfiles_dir and agents_dir mean to the roles
+# that do the copying, and this map is how the checks below resolve a src the
+# same way — anything else reports every src in a perfectly good config as
+# missing.
+preflight_path_key_dirs:
+  dotfiles_files: "{{ dotfiles_dir }}"
+  dotfiles_trees: "{{ dotfiles_dir }}"
+  agents_files: "{{ agents_dir }}"
+  agents_trees: "{{ agents_dir }}"
+  claude_files: "{{ agents_dir }}"
+  claude_trees: "{{ agents_dir }}"
+
+preflight_path_keys: "{{ preflight_path_key_dirs.keys() | list }}"
+
+# claude_symlinks is not a path key: its `src` is the link target — a path in
+# $HOME that another entry puts there — not a file in the config repo. Checking
+# it for existence under config_root would be checking the wrong thing.
+preflight_entry_keys: "{{ preflight_path_keys + ['claude_symlinks'] }}"
+
+preflight_key_help:
+  dotfiles_files: "single files -> ~ and ~/.config"
+  dotfiles_trees: "whole directories -> ~/.config (src, dest, prune)"
+  agents_files: "the shared agent layer -> ~/.agents"
+  agents_trees: "skills and friends -> ~/.agents (src, dest, prune)"
+  claude_files: "Claude Code's own config -> ~/.claude"
+  claude_trees: "Claude Code directories -> ~/.claude (src, dest, prune)"
+  claude_symlinks: "links inside $HOME; src is the target, not a repo file"

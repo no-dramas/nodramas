@@ -1,0 +1,29 @@
+---
+# This repo is the engine. Every byte that lands in $HOME comes from the config
+# repo at {{ config_root }} — inventory/group_vars/all.yml resolves that path,
+# and roles/preflight says something useful when there is nothing there.
+#
+# config.yml and packages.yml are deliberately NOT vars_files: a vars_files
+# pointing at a file that isn't there kills the play before a single task runs,
+# with Ansible's error instead of one you can act on. Preflight loads them once
+# it has checked them.
+- name: Setup local machine
+  hosts: localhost
+  connection: local
+  roles:
+    # First, and on every invocation: nothing below can do anything sensible
+    # without a config, and a run that has already half-overwritten $HOME before
+    # noticing is the failure this prevents.
+    - role: preflight
+      tags: always
+    # Then snapshot everything, before any role rewrites it.
+    - role: backup
+      tags: [backup, dotfiles, agents]
+    - role: homebrew
+      tags: [homebrew, packages]
+    - role: packages
+      tags: [packages]
+    - role: dotfiles
+      tags: [dotfiles]
+    - role: agents
+      tags: [agents]

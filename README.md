@@ -1,0 +1,251 @@
+# nodramas
+
+Ansible-driven machine setup for macOS and Linux. It installs Homebrew and your
+tools, then **copies** your config into `$HOME`.
+
+It ships none of that config itself. This repo is the engine — bootstrap,
+playbook, roles, tests — and it is generic. Your dotfiles live in a second repo,
+which is yours and can stay private.
+
+> The engine is code. The config repo is every byte that reaches `$HOME`.
+
+That one rule decides everything else here.
+
+## The two-repo model
+
+```mermaid
+flowchart LR
+    subgraph engine["nodramas — public, generic"]
+        E1["bootstrap.sh<br/>playbooks/<br/>roles/<br/>tests/"]
+    end
+
+    subgraph config["your config repo — private, pure data"]
+        C1["config.yml — the manifest<br/>packages.yml<br/>dotfiles/<br/>agents/"]
+    end
+
+    HOME["$HOME<br/>~/.zshrc, ~/.config/…<br/>~/.agents, ~/.claude"]
+
+    engine -- "reads config_root" --> config
+    config -- "push: make install" --> HOME
+    HOME -- "pull: make pull" --> config
+```
+
+Two directions, one manifest:
+
+- **push** — `make install` copies your config repo onto the machine.
+- **pull** — `make pull` copies the machine's live config back into your config
+  repo, for you to review and commit. It never commits, and never touches the
+  machine.
+
+Both read the same `src`/`dest` map in your `config.yml`, so they cannot drift.
+Add an entry there and both directions pick it up.
+
+### Why copies, not symlinks
+
+A symlink farm makes every machine depend on your checkout staying exactly where
+it is. Move it, delete it, or check out a branch that renames a file, and every
+link dangles at once. Real files are inert.
+
+The trade: **a config edited in `$HOME` is overwritten on the next run.** Edit it
+in the config repo and re-run — or, if you changed it in `$HOME` (a Claude
+setting, a plugin toggle), pull it back with `make pull` before it's lost. That is
+what the pull direction is for:
+
+```bash
+make pull                                  # copies ~/.claude/settings.json, and the rest
+git -C ~/nodramas-config diff              # check it's what you meant
+git -C ~/nodramas-config add -A && git -C ~/nodramas-config commit
+```
+
+The only symlinks it creates are `~/.claude/CLAUDE.md -> ~/.agents/AGENTS.md` and
+`~/.claude/skills -> ~/.agents/skills`. Both resolve inside `$HOME`, never into a
+repo — which is what lets one `AGENTS.md` and one set of skills serve every agent
+harness, and what makes deleting either checkout harmless.
+
+## Quickstart
+
+You need a config repo. Build one from the machine you are on:
+
+```bash
+git clone https://github.com/<you>/nodramas ~/nodramas
+cd ~/nodramas
+
+make requirements                        # what does this want from me?
+make scaffold DIR=~/nodramas-config      # build a starter config from this machine
+ln -s ~/nodramas-config config           # point the engine at it
+
+make pull                                # fill it in from this machine
+git -C ~/nodramas-config diff            # review what it pulled
+git -C ~/nodramas-config add -A && git -C ~/nodramas-config commit -m "feat: initial config"
+
+make check                               # dry run: what would change?
+make install                             # do it
+```
+
+`make scaffold` probes `$HOME` against a catalog of well-known paths and writes a
+manifest for what it finds, commenting out the rest. It writes the **manifest,
+not the files** — that order matters, because `make pull` only copies paths the
+manifest names, so an empty manifest would pull nothing, forever.
+
+Already have a config repo? Clone it to `~/nodramas-config` and skip to
+`make check`.
+
+## Where your config is found
+
+First hit wins:
+
+| # | Where | For |
+| --- | --- | --- |
+| 1 | `--config /path`, or `-e config_root=/path` | a one-off, and what the tests use |
+| 2 | `$NODRAMAS_CONFIG` | a shell that always points somewhere else |
+| 3 | `<engine>/config` | a gitignored symlink or clone — the everyday case |
+| 4 | `~/nodramas-config` | the default `make scaffold` creates |
+
+If none of them resolve, the run stops before touching anything and tells you all
+four. `make requirements` prints the same thing without failing, against whatever
+you have.
+
+## What a config repo looks like
+
+```
+config.yml     the manifest: every src -> dest pair
+packages.yml   what Homebrew installs
+dotfiles/      lands in ~ and ~/.config
+agents/        lands in ~/.agents and ~/.claude
+```
+
+`config.yml` needs seven keys, each a list (`[]` if you have none). Entries are
+`{src, dest}`; trees also take `prune`:
+
+```yaml
+dotfiles_files:                          # single files
+  - src: "zsh/zshrc"                     # relative to dotfiles/
+    dest: "{{ home_dir }}/.zshrc"        # absolute, under $HOME
+
+dotfiles_trees:                          # whole directories
+  - src: "shell"
+    dest: "{{ home_dir }}/.config/shell"
+    prune: true                          # delete what the repo no longer ships
+
+agents_files: []                         # -> ~/.agents  (src relative to agents/)
+agents_trees: []
+claude_files: []                         # -> ~/.claude
+claude_trees: []
+claude_symlinks: []                      # links inside $HOME; src is the target
+```
+
+`prune: true` deletes anything at the destination the repo no longer ships. Turn
+it on only where a stale file is actively harmful — a deleted shell module would
+be sourced on every shell start forever, a deleted skill would still be offered.
+Leave it off where the app writes its own state into the same directory (nvim and
+`lazy-lock.json`).
+
+Prefer a single file over a whole tree when the destination directory also holds
+state the app writes itself. Managing `~/.config/zed` would fight Zed's
+`conversations/`; managing `~/.config/zed/settings.json` doesn't.
+
+**`tests/fixtures/config/` is a small, working example** of all of the above. It
+is what the test suite runs against, so it is kept real rather than illustrative
+— read it if this section is too abstract.
+
+## Usage
+
+```bash
+make requirements   # what the engine needs, and what your config provides
+make scaffold       # build a starter config repo from this machine
+make check          # dry run: what would change on this machine?
+make install        # run it
+make pull           # copy the machine's live config back into your config repo
+make lint           # static checks on the engine
+make lint-config CONFIG=~/nodramas-config   # static checks on a config repo
+make test           # integration suite in a Linux container (needs docker)
+make ci             # everything, against the fixture
+```
+
+`bootstrap.sh` is what `make install` runs. It walks a bare machine up to a full
+run — system packages, then Homebrew, then Ansible, then the collection, then the
+playbook — and every step is a no-op once done. Any `ansible-playbook` argument
+passes straight through:
+
+```bash
+./bootstrap.sh --config ~/nodramas-config
+./bootstrap.sh --tags dotfiles
+./bootstrap.sh --check --diff
+```
+
+## How a run goes
+
+`playbooks/main.yml` runs six roles in order:
+
+| role | what it does |
+| --- | --- |
+| `preflight` | find and validate the config repo, or fail with instructions |
+| `backup` | snapshot every managed path **before** anything is overwritten |
+| `homebrew` | install Homebrew if it isn't there |
+| `packages` | install `packages.yml` |
+| `dotfiles` | copy `dotfiles/` into place |
+| `agents` | copy `agents/` into place, and make the two `$HOME` symlinks |
+
+Preflight goes first because a run that half-overwrites `$HOME` before noticing
+your config is wrong is the failure worth preventing. It checks the repo is
+there, that `config.yml` and `packages.yml` exist, that every required key is
+present and list-shaped, that **every** `src` exists — all of them, in one
+message, so a single run tells you everything you have to create — and that every
+`dest` is under `$HOME` and inside neither repo.
+
+That last one is a real safety rule, not a formality. A `dest` inside a repo means
+the playbook "installs" a file by overwriting the repo's own copy of it: the
+write-through bug the copy design exists to prevent.
+
+## Backups
+
+A run overwrites real files, so this matters. `roles/backup` snapshots every path
+the manifest names into `~/.dotfiles-backup` — a standalone git repo — and commits
+**before** any role writes anything. Its first commit is your pristine,
+pre-nodramas state.
+
+```bash
+git -C ~/.dotfiles-backup log --oneline
+git -C ~/.dotfiles-backup show <sha>:.zshrc      # any older snapshot
+```
+
+It reads the same manifest the other roles do, so a new entry there is backed up
+without anyone remembering to add it.
+
+## Tests
+
+```bash
+make lint    # static: seconds, changes nothing, safe anywhere
+make test    # integration: a real run in a throwaway Linux container
+make ci      # both, plus the data rules against the fixture
+```
+
+Everything runs against `tests/fixtures/config`. **A clone of this repo goes green
+with no config of yours anywhere on the machine** — if CI ever needed a private
+repo or a secret, the engine/config split would have failed.
+
+The integration suite is a real playbook run followed by assertions about the
+machine it leaves behind: copies are copies, the two symlinks point where they
+should, prune removes what the repo dropped, a re-run is `changed=0`, preflight
+fails usefully on each separate way a config can be broken, and both checkouts
+come out byte-for-byte unchanged.
+
+**A green run on macOS does not mean it works on Linux**, which is why CI runs
+both natively and `make test` uses a container. Every one of these passed on macOS
+and only fell over on Linux: zsh is preinstalled on one and absent on the other; a
+gitconfig that turns on SSH commit signing made the *backup's* own commit fail on
+a machine with no key yet — the one machine where you most want a backup;
+`ansible.cfg` is only auto-loaded from the current directory, so `bootstrap.sh`
+run from anywhere else found no roles at all.
+
+## Contributing
+
+The engine must keep shipping zero bytes that land in `$HOME`. `tests/lint.sh`
+enforces it: no `dotfiles/` or `agents/` at the root, no config paths hardcoded in
+the engine's runtime, `/config` gitignored and untracked.
+
+If you add a rule to the suite, add something to `tests/fixtures/config/` that
+exercises it. A rule with nothing to bite silently stops being a rule — and the
+fixture is the only config the tests have.
+
+Conventional commits (`feat:`, `fix:`, `refactor:`, `chore:`).

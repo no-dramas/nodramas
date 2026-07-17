@@ -1,0 +1,23 @@
+# Managed by nodramas — copied here from dotfiles/zsh/zshrc. Edits made to this
+# file are overwritten on the next playbook run; change it in the config repo
+# instead, or pull it back with `make pull` before it is lost.
+#
+# Deliberately thin: all real configuration lives in ~/.config/shell/*.sh, copied
+# there from dotfiles/shell/. Modules are sourced in filename order, so the
+# numeric prefixes control load order — Homebrew before anything that looks for
+# brew-installed tools, starship last so the prompt wins.
+#
+# Machine-local additions that should NOT be committed go in ~/.zshrc.local.
+
+if [[ -d "$HOME/.config/shell" ]]; then
+  for _f in "$HOME/.config/shell"/*.sh(N); do
+    source "$_f"
+  done
+  unset _f
+fi
+
+# `[[ ... ]] && source` would leave $? at 1 in every new shell when the file is
+# absent, which is the normal case.
+if [[ -f "$HOME/.zshrc.local" ]]; then
+  source "$HOME/.zshrc.local"
+fi

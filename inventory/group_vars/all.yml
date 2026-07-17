@@ -1,0 +1,69 @@
+---
+# Absolute path to the ENGINE checkout — this repo, the code. It ships nothing
+# that lands in $HOME; every byte of that comes from config_root, below. Keeping
+# the two apart is what lets this repo be public, and what backup and lint both
+# rely on to tell "the code" from "your config".
+#
+# Symlinks point here, so it must be clean: `playbook_dir`/.. would bake a
+# literal `playbooks/..` segment into every link.
+repo_root: "{{ playbook_dir | dirname }}"
+
+# Facts are read through ansible_facts[...] rather than the injected top-level
+# ansible_* vars, which are deprecated and stop being auto-injected in
+# ansible-core 2.24.
+home_dir: "{{ ansible_facts['env']['HOME'] }}"
+
+# --- where your config lives -------------------------------------------------
+#
+# The private repo holding config.yml, packages.yml, dotfiles/ and agents/.
+# First hit wins:
+#
+#   1. -e config_root=/path      an explicit override; also bootstrap.sh --config.
+#                                Extra vars outrank this file, so it needs no
+#                                branch here — it just wins.
+#   2. $NODRAMAS_CONFIG          for a shell that always points somewhere else.
+#   3. <engine>/config           a gitignored symlink or clone inside this repo.
+#                                The everyday case, and why `/config` is ignored.
+#   4. ~/nodramas-config         the default `make scaffold` creates.
+#
+# Nothing here checks that the path is usable — the preflight role does that, and
+# says what to do about it. This only decides which path to look at.
+config_root: >-
+  {{
+    lookup('env', 'NODRAMAS_CONFIG')
+    if lookup('env', 'NODRAMAS_CONFIG') | length > 0
+    else (repo_root ~ '/config') if (repo_root ~ '/config') is exists
+    else (home_dir ~ '/nodramas-config')
+  }}
+
+# Where the config repo's two halves live. The roles read src paths relative to
+# these; defined here rather than in a role's defaults because the backup role
+# and playbooks/capture.yml need them too, and neither is a member of the roles
+# that would otherwise own them.
+dotfiles_dir: "{{ config_root }}/dotfiles"
+agents_dir: "{{ config_root }}/agents"
+
+# Harness homes. Structural, not config: the engine creates these directories,
+# and the manifest's dest paths are written in terms of them.
+agents_home: "{{ home_dir }}/.agents"
+claude_home: "{{ home_dir }}/.claude"
+is_macos: "{{ ansible_facts['system'] == 'Darwin' }}"
+
+# Where Homebrew lives, per platform. The homebrew role re-detects this at run
+# time and overrides the fact, so this value only matters when that role is
+# skipped (e.g. `--tags dotfiles`).
+brew_prefix: >-
+  {{
+    '/opt/homebrew' if (ansible_facts['system'] == 'Darwin' and ansible_facts['architecture'] == 'arm64')
+    else '/usr/local' if ansible_facts['system'] == 'Darwin'
+    else '/home/linuxbrew/.linuxbrew'
+  }}
+
+# Candidates probed when locating an existing install, most likely first.
+brew_prefix_candidates:
+  - /opt/homebrew
+  - /usr/local
+  - /home/linuxbrew/.linuxbrew
+
+# Versioned snapshots of the managed dotfiles, taken before every run.
+backup_dir: "{{ home_dir }}/.dotfiles-backup"

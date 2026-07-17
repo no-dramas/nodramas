@@ -1,0 +1,17 @@
+*.retry
+.ansible_facts/
+tmp/
+.tmp/
+.DS_Store
+*.local
+
+# Your config repo, symlinked or cloned in here — the everyday way to point this
+# engine at it (inventory/group_vars/all.yml, resolution step 3). It is a second
+# repo, with its own history and its own privacy, and this one must never track a
+# byte of it. That absence is what lets this repo be public; tests/lint.sh has a
+# check that keeps it that way.
+#
+# The rules that used to live here — herdr's self-installed Claude hook, herdr's
+# runtime state, .zsh_keys — were rules about config, so they went with it. Every
+# generated config repo gets them from scripts/scaffold.sh.
+/config

@@ -1,0 +1,82 @@
+---
+# Copy one directory from the repo into place, and — when `tree.prune` — delete
+# anything at the destination the repo no longer ships.
+#
+# Directories are pruned before files, so deleting a whole skill takes its
+# contents with it. Pruning only files would leave an empty directory behind,
+# and an empty directory is not always harmless: Claude scans ~/.agents/skills
+# by directory, so a hollow skill/ still shows up until it is gone.
+#
+# Expects: tree_root (the absolute path src is relative to) and tree (an entry
+# with src, dest, and optionally prune).
+
+- name: "Copy {{ tree.src }} to {{ tree.dest }}"
+  ansible.builtin.copy:
+    src: "{{ tree_root }}/{{ tree.src }}/"
+    dest: "{{ tree.dest }}/"
+    mode: preserve
+    directory_mode: "0755"
+    local_follow: false
+
+- name: "Prune {{ tree.dest }}"
+  when: tree.prune | default(false)
+  block:
+    - name: "List the directories {{ tree.src }} ships"
+      ansible.builtin.find:
+        paths: "{{ tree_root }}/{{ tree.src }}"
+        recurse: true
+        hidden: true
+        file_type: directory
+      register: tree_src_dirs
+
+    - name: "List the directories currently in {{ tree.dest }}"
+      ansible.builtin.find:
+        paths: "{{ tree.dest }}"
+        recurse: true
+        hidden: true
+        file_type: directory
+      register: tree_dest_dirs
+
+    - name: "Remove directories {{ tree.src }} no longer ships"
+      ansible.builtin.file:
+        path: "{{ tree.dest }}/{{ item }}"
+        state: absent
+      loop: >-
+        {{
+          (tree_dest_dirs.files | map(attribute='path')
+            | map('regex_replace', '^' ~ tree.dest ~ '/', '') | list)
+          | difference(
+            tree_src_dirs.files | map(attribute='path')
+            | map('regex_replace', '^' ~ tree_root ~ '/' ~ tree.src ~ '/', '') | list)
+        }}
+
+    # Re-listed after the directory prune: anything inside a directory that just
+    # went away is already gone, and must not be looked for again.
+    - name: "List the files {{ tree.src }} ships"
+      ansible.builtin.find:
+        paths: "{{ tree_root }}/{{ tree.src }}"
+        recurse: true
+        hidden: true
+        file_type: file
+      register: tree_src_files
+
+    - name: "List the files currently in {{ tree.dest }}"
+      ansible.builtin.find:
+        paths: "{{ tree.dest }}"
+        recurse: true
+        hidden: true
+        file_type: file
+      register: tree_dest_files
+
+    - name: "Remove files {{ tree.src }} no longer ships"
+      ansible.builtin.file:
+        path: "{{ tree.dest }}/{{ item }}"
+        state: absent
+      loop: >-
+        {{
+          (tree_dest_files.files | map(attribute='path')
+            | map('regex_replace', '^' ~ tree.dest ~ '/', '') | list)
+          | difference(
+            tree_src_files.files | map(attribute='path')
+            | map('regex_replace', '^' ~ tree_root ~ '/' ~ tree.src ~ '/', '') | list)
+        }}

@@ -1,0 +1,76 @@
+---
+# The manifest for the test fixture: a small, real config repo.
+#
+# It is the ONLY config the suite has, and the only one CI ever sees — a clone of
+# the engine must go green with no private config anywhere on the machine. That
+# raises the bar on this directory: every rule the suite enforces needs something
+# in here that exercises it. A rule with nothing to bite silently stops being a
+# rule, which is the main regression this fixture exists to prevent.
+#
+# So nothing here is filler. Each entry earns its place:
+#
+#   zsh/zshrc + shell/*.sh   load order, `gp` is git push, the shell really starts
+#   shell/30-doomed.sh       deleted mid-suite: proves prune: true removes it
+#   nvim/ + its lockfile     proves prune: false leaves app-written files alone
+#   git/gitconfig            a dest under ~/.config, not just ~
+#   agents/AGENTS.md         the ~/.claude/CLAUDE.md symlink has something to
+#                            point at
+#   agents/skills/           the ~/.claude/skills symlink, and skills pruning
+#   agents/claude/           settings.json's hook shells out to jq, so "every
+#                            tool we configure is installed" has a case; the
+#                            statusline script's 0755 proves the mode survives
+#
+# It doubles as the reference example for anyone adopting this project, so keep
+# it realistic. If it degenerates into stubs, both jobs are lost at once.
+
+dotfiles_files:
+  - src: "zsh/zshrc"
+    dest: "{{ home_dir }}/.zshrc"
+  - src: "git/gitconfig"
+    dest: "{{ home_dir }}/.gitconfig"
+  # A dest whose parent directory the engine has to create.
+  - src: "git/ignore"
+    dest: "{{ home_dir }}/.config/git/ignore"
+
+dotfiles_trees:
+  # Pruned: a module deleted from here would otherwise sit in ~/.config/shell and
+  # be sourced on every shell start, forever.
+  - src: "shell"
+    dest: "{{ home_dir }}/.config/shell"
+    prune: true
+  # NOT pruned: nvim writes lazy-lock.json back into its own config dir. The copy
+  # already resets it to what this repo pins; deleting what nvim put there is a
+  # step too far.
+  - src: "nvim"
+    dest: "{{ home_dir }}/.config/nvim"
+    prune: false
+
+agents_files:
+  - src: "AGENTS.md"
+    dest: "{{ agents_home }}/AGENTS.md"
+
+agents_trees:
+  # Pruned: a skill deleted from here must stop being offered, not linger.
+  - src: "skills"
+    dest: "{{ agents_home }}/skills"
+    prune: true
+
+claude_files:
+  - src: "claude/settings.json"
+    dest: "{{ claude_home }}/settings.json"
+  - src: "claude/statusline-command.sh"
+    dest: "{{ claude_home }}/statusline-command.sh"
+    mode: "0755"
+
+# ~/.claude/hooks is left unmanaged, as on a real machine: tools that install
+# their own hooks there version and overwrite them themselves, and a copy here
+# would be shipped back over theirs on every run, permanently stale.
+claude_trees: []
+
+# Both sides inside $HOME. `src` is the link target, not a file in this repo —
+# which is why the engine does not check it for existence under config_root.
+claude_symlinks:
+  - src: "{{ agents_home }}/AGENTS.md"
+    dest: "{{ claude_home }}/CLAUDE.md"
+  - src: "{{ agents_home }}/skills"
+    dest: "{{ claude_home }}/skills"

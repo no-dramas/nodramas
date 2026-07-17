@@ -1,0 +1,146 @@
+---
+# Prints the contract between this engine and a config repo, and how the config
+# on this machine measures up. Reads; changes nothing.
+#
+#   ansible-playbook playbooks/requirements.yml     # or: make requirements
+#
+# It must stay green against a config that is absent, half-built or broken. Its
+# job is to explain, not to pass judgement — roles/preflight is what fails a run,
+# and it enforces exactly what this describes. When they disagree, this file is
+# the one that's wrong.
+- name: Explain what a config repo has to provide
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - ../roles/preflight/vars/main.yml
+
+  tasks:
+    - name: Look at whatever is at config_root
+      ansible.builtin.stat:
+        path: "{{ config_root }}/{{ item }}"
+      loop: "{{ ['', 'config.yml', 'packages.yml', 'dotfiles', 'agents'] }}"
+      loop_control:
+        label: "{{ config_root }}/{{ item }}"
+      register: req_paths
+
+    # Anything at all may be wrong with it — missing, unparseable, empty. None of
+    # that is this playbook's problem, so read it defensively and carry on with
+    # an empty manifest, which reports every key as missing. That IS the useful
+    # answer when there is no config.
+    - name: Read the manifest, if there is one to read
+      ansible.builtin.set_fact:
+        req_manifest: >-
+          {{ (lookup('file', config_root ~ '/config.yml', errors='ignore') | default('', true)
+              | from_yaml) or {} }}
+      failed_when: false
+
+    - name: Fall back to an empty manifest if that didn't parse
+      ansible.builtin.set_fact:
+        req_manifest: {}
+      when: req_manifest is not defined or req_manifest is not mapping
+
+    # Split into a list of lines, not handed over as one multi-line string: the
+    # callback renders a string with newlines in it as a single JSON-escaped
+    # blob, "\n" and all, which is precisely unreadable. A list prints one
+    # element per line. This playbook exists to be read, so how it renders is
+    # the feature, not a detail.
+    - name: Explain
+      ansible.builtin.debug:
+        msg: "{{ req_text.split('\n') }}"
+      vars:
+        req_text: |-
+          {% set found = dict(req_paths.results | map(attribute='item') | zip(req_paths.results | map(attribute='stat.exists'))) %}
+          {% macro tick(ok) %}{{ 'present' if ok else 'MISSING' }}{% endmacro %}
+
+          nodramas — what a config repo must provide
+          ==========================================
+
+          This repo is the engine: bootstrap, playbook, roles, tests. It ships
+          nothing that lands in your $HOME. Every byte of that comes from a
+          second repo — yours, private — and this is the contract it has to meet.
+
+          Where I looked
+          --------------
+            config_root   {{ config_root }}   [{{ tick(found['']) }}]
+
+          Resolved first-hit-wins from:
+            1. -e config_root=/path        (or: ./bootstrap.sh --config /path)
+            2. $NODRAMAS_CONFIG            {{ lookup('env', 'NODRAMAS_CONFIG') | default('(unset)', true) }}
+            3. <engine>/config             {{ repo_root }}/config
+            4. ~/nodramas-config           {{ home_dir }}/nodramas-config
+
+          Required layout
+          ---------------
+            config.yml     [{{ tick(found['config.yml']) }}]  the manifest: every src -> dest pair
+            packages.yml   [{{ tick(found['packages.yml']) }}]  what Homebrew installs
+            dotfiles/      [{{ tick(found['dotfiles']) }}]  lands in ~ and ~/.config
+            agents/        [{{ tick(found['agents']) }}]  lands in ~/.agents and ~/.claude
+
+          config.yml keys
+          ---------------
+          Every one must be present and list-shaped, even when empty ([]).
+          Entries are {src, dest}; trees also take `prune: true|false`.
+          `src` is relative to config_root; `dest` is absolute, under $HOME, and
+          inside neither repo.
+
+          {% for k in preflight_entry_keys %}
+          {% if k not in req_manifest %}
+            {{ '%-16s' | format(k) }}MISSING   — {{ preflight_key_help[k] }}
+          {% elif req_manifest[k] is string or req_manifest[k] is mapping or req_manifest[k] is not iterable %}
+            {{ '%-16s' | format(k) }}NOT A LIST ({{ req_manifest[k] | type_debug }}) — {{ preflight_key_help[k] }}
+          {% else %}
+            {{ '%-16s' | format(k) }}{{ '%-9s' | format(req_manifest[k] | length ~ ' entries') }} — {{ preflight_key_help[k] }}
+          {% endif %}
+          {% endfor %}
+
+          packages.yml
+          ------------
+            homebrew.formulae   a list of formulae   (tap-qualified is fine)
+            homebrew.casks      a list of casks      (macOS only; skipped on Linux)
+
+          Every path it names
+          -------------------
+          {% set entries = [] %}
+          {% for key in preflight_path_keys %}
+          {% for e in req_manifest.get(key) or [] %}
+          {% set _ = entries.append({'key': key, 'src': e.get('src'), 'dest': e.get('dest'),
+                                     'base': preflight_path_key_dirs[key]}) %}
+          {% endfor %}
+          {% endfor %}
+          {% if not entries %}
+            (nothing — no manifest, or it declares no paths)
+          {% else %}
+          {% for e in entries %}
+          {% if not e.src %}
+            [NO SRC ] {{ e.key }} — entry has no src
+          {% else %}
+            [{{ '%-7s' | format('present' if (e.base ~ '/' ~ e.src) is exists else 'MISSING') }}] {{ '%-34s' | format(e.src) }} -> {{ e.dest | default('(no dest)') }}
+          {% endif %}
+          {% endfor %}
+          {% endif %}
+
+          {% for e in req_manifest.get('claude_symlinks') or [] %}
+          {% if loop.first %}
+          Symlinks it creates (both sides inside $HOME)
+          ---------------------------------------------
+          {% endif %}
+            {{ e.get('dest', '(no dest)') }} -> {{ e.get('src', '(no src)') }}
+          {% endfor %}
+
+          What to do next
+          ---------------
+          {% if not found[''] or not found['config.yml'] %}
+            You have no config repo here. Build one from this machine:
+
+              make scaffold DIR={{ home_dir }}/nodramas-config
+              ln -s {{ home_dir }}/nodramas-config {{ repo_root }}/config
+              make pull        # fill it in from what's already on this machine
+
+            Then review `git diff` in it and commit what you meant to keep.
+          {% else %}
+            Check it:     tests/lint-config.sh {{ config_root }}
+            Dry run:      make check
+            Apply it:     make install
+            Pull it back: make pull
+          {% endif %}

@@ -1,0 +1,12 @@
+---
+# Empty on purpose — see roles/dotfiles/defaults/main.yml. The real lists come
+# from {{ config_root }}/config.yml via the preflight role.
+#
+# agents_home and claude_home are NOT here: they are structural paths the engine
+# owns, and the backup role and playbooks/capture.yml need them too, so they live
+# in inventory/group_vars/all.yml where everything can see them.
+agents_files: []
+agents_trees: []
+claude_files: []
+claude_trees: []
+claude_symlinks: []

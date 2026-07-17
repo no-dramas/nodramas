@@ -1,0 +1,11 @@
+---
+# Whether a manifest entry naming a file the config repo doesn't have is fatal.
+#
+# For a run: yes. Copying a src that isn't there fails on the machine, part way
+# through, after something has already been overwritten.
+#
+# For capture (make pull): no — creating those files is the whole job. A freshly
+# scaffolded repo is a manifest and nothing else, and pull is what fills it in;
+# refusing to run because it is empty would make the two steps impossible to
+# combine, which is the chicken-and-egg scaffold exists to break.
+preflight_require_srcs: true

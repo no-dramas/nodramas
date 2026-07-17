@@ -1,0 +1,280 @@
+---
+# Runs before anything else, and is the only thing standing between a missing or
+# malformed config and a run that fails half way through, on the machine, having
+# already overwritten something.
+#
+# This repo is the engine: it ships no config of its own. Every byte that lands
+# in $HOME comes from config_root. So every failure here is a variation on one
+# theme — "I don't have your config, or it doesn't say what I need" — and every
+# message names the file and the fix. `make requirements` prints the same
+# contract without failing at all.
+#
+# The manifest is read here rather than with vars_files on the play, for two
+# reasons. A vars_files pointing at a file that isn't there kills the play before
+# any task runs, with Ansible's error instead of one you can act on. And reading
+# it as raw YAML (below) is what keeps a key that config.yml never mentions
+# distinguishable from one it sets to [] — role defaults would paper over that.
+
+- name: Look for the config repo
+  ansible.builtin.stat:
+    path: "{{ config_root }}"
+  register: preflight_root
+
+- name: Fail if there is no config repo to read
+  ansible.builtin.fail:
+    msg: |-
+      No config repo found. This repo is the engine: it holds the playbook and
+      the roles, and deliberately ships nothing that lands in your $HOME. The
+      files themselves live in a second, private repo.
+
+      Looked at: {{ config_root }}
+
+      Point it at one — first hit wins:
+        1. ./bootstrap.sh --config /path/to/config   (or: -e config_root=/path)
+        2. export NODRAMAS_CONFIG=/path/to/config
+        3. ln -s /path/to/config {{ repo_root }}/config
+        4. clone it to {{ home_dir }}/nodramas-config
+
+      Don't have one yet? Build one from this machine:
+        make scaffold DIR={{ home_dir }}/nodramas-config
+
+      To see the whole contract without running anything: make requirements
+  when: not preflight_root.stat.exists
+
+- name: Check for the files a config repo must have
+  ansible.builtin.stat:
+    path: "{{ config_root }}/{{ item }}"
+  loop: "{{ preflight_required_files }}"
+  loop_control:
+    label: "{{ config_root }}/{{ item }}"
+  register: preflight_files
+
+- name: Fail if the config repo is missing a required file
+  ansible.builtin.fail:
+    msg: |-
+      {{ config_root }} is not a usable config repo.
+
+      Missing:
+      {% for f in preflight_files.results | rejectattr('stat.exists') %}
+        {{ config_root }}/{{ f.item }}
+      {% endfor %}
+
+      A config repo looks like this:
+
+        config.yml     the manifest: every src -> dest pair to copy
+        packages.yml   what Homebrew installs
+        dotfiles/      lands in ~ and ~/.config
+        agents/        lands in ~/.agents and ~/.claude
+
+      Generate one from this machine:  make scaffold DIR={{ config_root }}
+      See the whole contract:          make requirements
+  when: preflight_files.results | rejectattr('stat.exists') | list | length > 0
+
+# --- the manifest says what it must say --------------------------------------
+
+# Read as raw YAML, deliberately, and used for one thing only: which keys the
+# file actually mentions. include_vars merges them into the var space, where a
+# key config.yml never mentions and a key it sets to [] are indistinguishable —
+# and "you forgot dotfiles_files" is exactly the error worth being able to give.
+#
+# What this is NOT good for is values. Ansible does not template a string that
+# arrives through a lookup — that would be an injection hole — so every dest in
+# here is the literal text "{{ home_dir }}/.zshrc". The checks below therefore
+# read the values back through include_vars, which templates them on access, and
+# use this copy only to ask what was written down.
+- name: Read the manifest as written, to see which keys it declares
+  ansible.builtin.set_fact:
+    preflight_manifest: "{{ lookup('file', config_root ~ '/config.yml') | from_yaml }}"
+
+- name: Work out which required keys are missing or are not lists
+  ansible.builtin.set_fact:
+    preflight_missing_keys: >-
+      {{ preflight_entry_keys | reject('in', preflight_manifest.keys() | list) | list }}
+    preflight_nonlist_keys: >-
+      {{ preflight_manifest | dict2items
+         | selectattr('key', 'in', preflight_entry_keys)
+         | rejectattr('value', 'iterable')
+         | map(attribute='key') | list
+         + (preflight_manifest | dict2items
+            | selectattr('key', 'in', preflight_entry_keys)
+            | selectattr('value', 'string')
+            | map(attribute='key') | list)
+         + (preflight_manifest | dict2items
+            | selectattr('key', 'in', preflight_entry_keys)
+            | selectattr('value', 'mapping')
+            | map(attribute='key') | list) }}
+
+- name: Fail if a required key is missing or is not a list
+  ansible.builtin.fail:
+    msg: |-
+      {{ config_root }}/config.yml is missing keys, or they are the wrong shape.
+
+      {% for k in preflight_missing_keys %}
+        {{ k }}: missing — add it as a list ([] if you have none)
+      {% endfor %}
+      {% for k in preflight_nonlist_keys %}
+        {{ k }}: must be a list, got {{ preflight_manifest[k] | type_debug }}
+      {% endfor %}
+
+      Every key must be present and list-shaped, even when empty:
+
+      {% for k in preflight_entry_keys %}
+        {{ '%-16s' | format(k ~ ':') }}{{ preflight_key_help[k] }}
+      {% endfor %}
+
+      Entries are {src, dest}; trees also take `prune`.
+      See: make requirements
+  when: (preflight_missing_keys + preflight_nonlist_keys) | length > 0
+
+# The shape is sound, so the values can be read for real. From here on the checks
+# work on these — templated, so a dest is /home/you/.zshrc rather than the
+# literal "{{ home_dir }}/.zshrc" the raw copy above holds.
+- name: Load the config manifest
+  ansible.builtin.include_vars: "{{ config_root }}/config.yml"
+
+- name: Load the package list
+  ansible.builtin.include_vars: "{{ config_root }}/packages.yml"
+
+# Flattened once, carrying the key and index each entry came from, so every
+# message below can point at the line the reader has to go and fix.
+#
+# Read through lookup('vars'), not from preflight_manifest: this is where the
+# Jinja in every src and dest gets resolved, and resolving it is the entire
+# reason the checks below can say anything true about a path.
+- name: Flatten every entry the manifest declares
+  ansible.builtin.set_fact:
+    preflight_entries: >-
+      {%- set out = [] -%}
+      {%- for key in preflight_entry_keys -%}
+        {%- for entry in lookup('vars', key, default=[]) or [] -%}
+          {%- set _ = out.append({'key': key, 'index': loop.index0, 'entry': entry}) -%}
+        {%- endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Work out which entries are not usable
+  ansible.builtin.set_fact:
+    preflight_bad_entries: >-
+      {%- set out = [] -%}
+      {%- for e in preflight_entries -%}
+        {%- set missing = [] -%}
+        {%- if e.entry is not mapping -%}
+          {%- set _ = missing.append('not a mapping — expected {src: ..., dest: ...}') -%}
+        {%- else -%}
+          {%- if not e.entry.get('src') -%}{%- set _ = missing.append('no src') -%}{%- endif -%}
+          {%- if not e.entry.get('dest') -%}{%- set _ = missing.append('no dest') -%}{%- endif -%}
+        {%- endif -%}
+        {%- if missing -%}
+          {%- set _ = out.append({'key': e.key, 'index': e.index,
+                                  'why': missing | join(', '), 'entry': e.entry}) -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Fail if an entry is missing src or dest
+  ansible.builtin.fail:
+    msg: |-
+      {{ config_root }}/config.yml has entries that are not usable. Every entry
+      needs a `src` and a `dest`.
+
+      {% for b in preflight_bad_entries %}
+        {{ b.key }}[{{ b.index }}]: {{ b.why }}
+            {{ b.entry }}
+      {% endfor %}
+
+      See: make requirements
+  when: preflight_bad_entries | length > 0
+
+# --- every src is really there -----------------------------------------------
+
+- name: Check every src the manifest names
+  ansible.builtin.stat:
+    path: "{{ preflight_path_key_dirs[item.key] }}/{{ item.entry.src }}"
+  loop: >-
+    {{ preflight_entries | selectattr('key', 'in', preflight_path_keys) | list }}
+  loop_control:
+    label: "{{ preflight_path_key_dirs[item.key] }}/{{ item.entry.src }}"
+  register: preflight_srcs
+
+# Every miss, in one message. Failing on the first means finding the second only
+# after fixing the first, and the third after that — the point is that one run
+# tells you everything you have to create.
+- name: Fail listing every src that does not exist
+  ansible.builtin.fail:
+    msg: |-
+      {% set misses = preflight_srcs.results | rejectattr('stat.exists') | list %}
+      {{ config_root }}/config.yml names {{ misses | length }} path{{ 's' if misses | length != 1 else '' }} that {{ "aren't" if misses | length != 1 else "isn't" }} there.
+      A run would fail on the machine, part way through, having already
+      overwritten something.
+
+      {% for m in misses %}
+        {{ m.item.key }}[{{ m.item.index }}]: src "{{ m.item.entry.src }}"
+            expected at {{ preflight_path_key_dirs[m.item.key] }}/{{ m.item.entry.src }}
+      {% endfor %}
+
+      Create {{ 'them' if misses | length != 1 else 'it' }} under {{ config_root }},
+      or drop the entr{{ 'ies' if misses | length != 1 else 'y' }} from config.yml.
+
+      If the file is on this machine but not in the repo, pull it in:  make pull
+  when:
+    - preflight_require_srcs
+    - preflight_srcs.results | rejectattr('stat.exists') | list | length > 0
+
+# --- every dest is somewhere it is safe to write -----------------------------
+
+# Not a formality. A dest inside either repo is the write-through bug the copy
+# design exists to prevent: the playbook would "install" a file by overwriting a
+# repo's own copy of it, and the next run would deploy whatever that left behind.
+# A dest outside $HOME is worse — this playbook is not a system installer, and
+# nothing here has any business writing to /etc or another user's home.
+#
+# config_root is checked by both the path you gave and the path it resolves to:
+# the everyday setup is a `config` symlink inside the engine, so the same
+# directory has two names and a dest could be written with either.
+- name: Work out which dests are unsafe
+  ansible.builtin.set_fact:
+    preflight_bad_dests: >-
+      {%- set roots = [repo_root, config_root, config_root | realpath] | unique -%}
+      {%- set out = [] -%}
+      {%- for e in preflight_entries -%}
+        {%- set dest = e.entry.dest -%}
+        {%- if not dest.startswith(home_dir ~ '/') -%}
+          {%- set _ = out.append({'key': e.key, 'index': e.index, 'dest': dest,
+                                  'why': 'not under ' ~ home_dir}) -%}
+        {%- else -%}
+          {%- for root in roots -%}
+            {%- if dest == root or dest.startswith(root ~ '/') -%}
+              {%- set _ = out.append({'key': e.key, 'index': e.index, 'dest': dest,
+                                      'why': 'inside a repo (' ~ root ~ ') — a run would'
+                                             ~ ' overwrite the repo, not the machine'}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+        {%- endif -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: Fail if a dest is outside $HOME, or inside either repo
+  ansible.builtin.fail:
+    msg: |-
+      {{ config_root }}/config.yml has destinations that are not safe to write.
+
+      {% for b in preflight_bad_dests %}
+        {{ b.key }}[{{ b.index }}]: dest "{{ b.dest }}"
+            {{ b.why }}
+      {% endfor %}
+
+      Every dest must be under {{ home_dir }}, and inside neither repo:
+        engine: {{ repo_root }}
+        config: {{ config_root }}
+
+      Writing into a repo instead of onto the machine is the write-through bug
+      this project's copy-don't-symlink design exists to prevent.
+  when: preflight_bad_dests | length > 0
+
+- name: Report what is about to be applied
+  ansible.builtin.debug:
+    msg: >-
+      Config OK — {{ config_root }}:
+      {{ preflight_entries | length }} managed paths,
+      {{ homebrew.formulae | default([]) | length }} formulae,
+      {{ homebrew.casks | default([]) | length }} casks.

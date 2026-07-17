@@ -1,0 +1,93 @@
+---
+# The reverse of a normal run. `main.yml` copies the repo onto the machine;
+# this copies the machine's live config back INTO the repo, so a change you made
+# in ~ (Claude settings edited through its UI, a plugin toggled, a tweak to
+# starship.toml) can be reviewed and committed instead of silently lost on the
+# next run.
+#
+#   ansible-playbook playbooks/capture.yml      # or: make pull
+#
+# It only writes to the working tree — it never commits and never touches the
+# machine. You review with `git diff` and commit what you meant to keep. Anything
+# you didn't (Claude re-adding a plugin, an app rewriting its own state) shows up
+# in the diff for you to drop.
+#
+# It writes into the CONFIG repo ({{ config_root }}), never into the engine —
+# the engine ships no config, so there is nothing here for it to pull back.
+#
+# It reads the SAME dest<-src maps the dotfiles and agents roles apply, so the
+# two directions cannot drift apart. Trees are copied without deleting: capture
+# never removes a file from the repo, so an app's own runtime files (nvim's, say)
+# land as untracked and you just don't `git add` them. To drop a file the repo
+# should no longer ship, delete it here and let the next run prune it on the
+# machine — that direction is the roles' job, not this one.
+- name: Capture live machine config back into the repo
+  hosts: localhost
+  connection: local
+  roles:
+    # Validates the config repo and loads its manifest — the same one the roles
+    # apply, read the same way, so push and pull cannot drift. Capture without a
+    # config repo has nowhere to write, so it gets the same message a run does.
+    - role: preflight
+      tags: always
+      vars:
+        # Pull is what CREATES the files the manifest names, so a manifest naming
+        # one that isn't there yet is this playbook's input, not an error. A
+        # freshly scaffolded repo is exactly that: a manifest and nothing else.
+        preflight_require_srcs: false
+  tasks:
+    # A freshly scaffolded config repo is a manifest and nothing else: no
+    # dotfiles/, no agents/, none of the directories the files below are about to
+    # land in. copy does not build a nested destination path, so without this the
+    # very first pull — the one that fills a new repo in, the whole point of
+    # scaffold — fails on every single file with "Destination directory does not
+    # exist". A no-op on a repo that already has them.
+    - name: Ensure the config repo has somewhere to put each file
+      ansible.builtin.file:
+        path: "{{ (item.1 ~ '/' ~ item.0.src) | dirname }}"
+        state: directory
+        mode: "0755"
+      loop: >-
+        {{ (dotfiles_files | product([dotfiles_dir]))
+           + ((agents_files + claude_files) | product([agents_dir])) }}
+      loop_control:
+        label: "{{ (item.1 ~ '/' ~ item.0.src) | dirname }}"
+      when: item.0.dest is exists
+
+    # Each managed path is copied from its machine location (item.dest) back to
+    # its repo location (<root>/item.src). Only paths that exist are pulled — a
+    # dest missing means this machine never deployed that file, not that the repo
+    # copy should be blanked.
+    - name: Capture single files
+      ansible.builtin.copy:
+        src: "{{ item.0.dest }}"
+        dest: "{{ item.1 }}/{{ item.0.src }}"
+        remote_src: true
+        mode: preserve
+      loop: >-
+        {{ (dotfiles_files | product([dotfiles_dir]))
+           + ((agents_files + claude_files) | product([agents_dir])) }}
+      loop_control:
+        label: "{{ item.0.dest }} -> {{ item.1 }}/{{ item.0.src }}"
+      when: item.0.dest is exists
+
+    - name: Capture whole directories
+      ansible.builtin.copy:
+        src: "{{ item.0.dest }}/"
+        dest: "{{ item.1 }}/{{ item.0.src }}/"
+        remote_src: true
+        mode: preserve
+      loop: >-
+        {{ (dotfiles_trees | product([dotfiles_dir]))
+           + ((agents_trees + claude_trees) | product([agents_dir])) }}
+      loop_control:
+        label: "{{ item.0.dest }} -> {{ item.1 }}/{{ item.0.src }}"
+      when: item.0.dest is exists
+
+    - name: Where to look next
+      ansible.builtin.debug:
+        msg:
+          - "Captured the machine's config into {{ config_root }}."
+          - "Review it:   git -C {{ config_root }} status"
+          - "Diff it:     git -C {{ config_root }} diff"
+          - "Nothing was committed, and the machine was not touched."

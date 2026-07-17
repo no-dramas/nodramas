@@ -1,0 +1,11 @@
+---
+# Empty on purpose. This role is engine code: it knows how to copy a manifest
+# onto a machine, and nothing about what yours contains. The real lists come from
+# {{ config_root }}/config.yml, which the preflight role validates and loads
+# (include_vars, so it outranks these).
+#
+# These exist only so a run with preflight deliberately skipped fails as "nothing
+# to do" rather than an undefined-variable traceback. If a real run reaches this
+# role and finds these empty, preflight was skipped — don't do that.
+dotfiles_files: []
+dotfiles_trees: []
