@@ -31,9 +31,21 @@
 
 set -euo pipefail
 
-REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-readonly REPO_DIR
-readonly PLAYBOOK="${REPO_DIR}/playbooks/main.yml"
+# Where the engine checkout is. When this script is a file inside the checkout —
+# the normal case — that's the checkout. When it is piped in (curl | bash) there
+# is no file: BASH_SOURCE is empty, REPO_DIR stays empty, and main() clones the
+# engine before running anything. The `:-` matters: under `set -u`, a bare
+# ${BASH_SOURCE[0]} is an unbound-variable error the moment you pipe this in.
+SELF="${BASH_SOURCE[0]:-}"
+if [[ -n "$SELF" ]]; then
+  REPO_DIR="$(cd -- "$(dirname -- "$SELF")" && pwd)"
+else
+  REPO_DIR=""
+fi
+
+# The engine's own repo, for the piped case to clone itself from. Overridable for
+# a fork. https, not ssh: the engine is public, so this needs no key.
+readonly ENGINE_URL="${NODRAMAS_ENGINE_URL:-https://github.com/no-dramas/nodramas.git}"
 
 # --- output -----------------------------------------------------------------
 
@@ -188,17 +200,18 @@ install_collections() {
 # --- 4. the playbook --------------------------------------------------------
 
 run_playbook() {
+  local playbook="${REPO_DIR}/playbooks/main.yml"
   step "Running the playbook"
-  info "${PLAYBOOK}${*:+ $*}"
+  info "${playbook}${*:+ $*}"
   printf '\n'
-  [[ -f "$PLAYBOOK" ]] || die "no playbook at ${PLAYBOOK} — is this script still inside the repo?"
+  [[ -f "$playbook" ]] || die "no playbook at ${playbook} — is this script still inside the repo?"
 
   # From the repo root, always. Ansible only auto-loads ansible.cfg from the
   # current directory, and the inventory and roles_path inside it are relative —
   # so `~/nodramas/bootstrap.sh` run from anywhere else finds no inventory and
   # no roles. cd, don't assume the caller was standing in the right place.
   cd "$REPO_DIR" || die "cannot enter ${REPO_DIR}"
-  ansible-playbook "$PLAYBOOK" "$@"
+  ansible-playbook "$playbook" "$@"
 }
 
 # Everything this repo installs is zsh config. macOS already logs you into zsh;
@@ -223,20 +236,20 @@ report_login_shell() {
   printf '\n'
 }
 
-# Make the config repo named by --config-repo present and current at `target`,
-# and leave that path in CONFIG_TARGET. Clones it if it isn't there; updates it if
-# it is; and never clobbers local edits — that directory is your config, not ours
-# to reset.
+# Make the git repo at `url` present and current at `target`, and leave that path
+# in CLONED_PATH. Clones it if it isn't there; fast-forwards it if it is; and
+# never clobbers local edits — that directory may be your config, not ours to
+# reset. Used for both halves of a piped run: the engine and the config repo.
 #
 # The result comes back in a global rather than on stdout because this prints
-# progress as it goes, and a caller capturing "$(clone_config_repo ...)" would
-# swallow those lines along with the path.
+# progress as it goes, and a caller capturing "$(clone_repo ...)" would swallow
+# those lines along with the path.
 #
 # Runs AFTER the prerequisite step, not during argument parsing: it needs git,
 # which a bare Linux box doesn't have until install_linux_prereqs puts it there.
-clone_config_repo() { # url target
+clone_repo() { # url target
   local url="$1" target="$2"
-  CONFIG_TARGET=""
+  CLONED_PATH=""
 
   if [[ -e "${target}/.git" ]]; then
     local origin
@@ -246,21 +259,38 @@ clone_config_repo() { # url target
     fi
     # --ff-only, and tolerate failure: a fast-forward is a safe update, but if the
     # checkout has local commits or edits, refusing to touch it beats surprising
-    # you by resetting your own config. Use what's there and say so.
+    # you by resetting your own work. Use what's there and say so.
     if git -C "$target" pull --ff-only --quiet 2>/dev/null; then
       skip "updated ${target}"
     else
       info "using ${target} as it is (local changes, or history has diverged)"
     fi
   elif [[ -e "$target" ]]; then
-    die "${target} exists but is not a git repo. Move it aside, or clone your config there yourself and use --config ${target}."
+    die "${target} exists but is not a git repo. Move it aside, or clone there yourself and point at it with --config ${target}."
   else
     info "cloning ${url} -> ${target}"
     git clone --quiet "$url" "$target" \
       || die "could not clone ${url}. Check the URL, and that this machine can reach it (SSH key / gh auth for a private repo)."
   fi
 
-  CONFIG_TARGET="$target"
+  CLONED_PATH="$target"
+}
+
+# Guarantee there is an engine checkout to run from, and leave its path in
+# REPO_DIR. When this script is a file inside the checkout, there already is one
+# and this is a no-op. When it was piped in (curl | bash), there is nothing on
+# disk yet — clone the engine so its playbooks and roles exist. This is what makes
+# the one-command install real: the piped script fetches the rest of itself.
+ensure_engine() {
+  if [[ -n "$REPO_DIR" && -f "${REPO_DIR}/playbooks/main.yml" ]]; then
+    return
+  fi
+  step "Engine"
+  info "no engine checkout here — fetching it so there's a playbook to run"
+  clone_repo "$ENGINE_URL" "${NODRAMAS_ENGINE:-${HOME}/nodramas}"
+  REPO_DIR="$CLONED_PATH"
+  [[ -f "${REPO_DIR}/playbooks/main.yml" ]] \
+    || die "cloned ${ENGINE_URL} to ${REPO_DIR}, but it has no playbooks/main.yml — is that the engine repo?"
 }
 
 # --config and --config-repo are ours; everything else is ansible-playbook's and
@@ -322,18 +352,22 @@ main() {
     install_linux_prereqs
   fi
 
+  # git exists now (prereqs put it there), so a piped run can clone the engine it
+  # needs. A normal run inside the checkout skips this.
+  ensure_engine
+
   install_homebrew
   install_ansible
   install_collections
 
-  # Now that git is here, fetch the config repo if one was named by --config-repo,
-  # and point the playbook at it. Its default home is ~/nodramas-config — which is
-  # also where the playbook looks by default (resolution step 4) — or wherever
-  # $NODRAMAS_CONFIG says. -e config_root= is added last, so it wins outright.
+  # Fetch the config repo if one was named by --config-repo, and point the
+  # playbook at it. Its default home is ~/nodramas-config — which is also where
+  # the playbook looks by default (resolution step 4) — or wherever $NODRAMAS_CONFIG
+  # says. -e config_root= is added last, so it wins outright.
   if [[ -n "${CONFIG_REPO_URL:-}" ]]; then
     step "Config repo"
-    clone_config_repo "$CONFIG_REPO_URL" "${NODRAMAS_CONFIG:-${HOME}/nodramas-config}"
-    PLAYBOOK_ARGS+=(-e "config_root=${CONFIG_TARGET}")
+    clone_repo "$CONFIG_REPO_URL" "${NODRAMAS_CONFIG:-${HOME}/nodramas-config}"
+    PLAYBOOK_ARGS+=(-e "config_root=${CLONED_PATH}")
   fi
 
   run_playbook ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
@@ -343,9 +377,20 @@ main() {
   info "Open a new shell, or: exec zsh"
 }
 
-# Run only when executed, not when sourced. Sourcing loads the functions above so
-# they can be tested in isolation (tests/cases.sh does this for clone_config_repo)
-# without kicking off a real bootstrap.
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+# Run main unless this file was *sourced* — which is only what the tests do, to
+# load the functions above and exercise them in isolation (tests/cases.sh does
+# this for clone_repo) without kicking off a real bootstrap.
+#
+# Three ways in, and only one must skip main:
+#   executed as a file   BASH_SOURCE[0] == $0            -> run
+#   piped via curl|bash  BASH_SOURCE[0] empty, $0="bash" -> run (this is the
+#                        one-command install; there is no file, but it's not a source)
+#   sourced by a test    BASH_SOURCE[0] set and != $0    -> skip
+# So: skip only when BASH_SOURCE is non-empty AND differs from $0.
+_nodramas_sourced=0
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "${0}" ]]; then
+  _nodramas_sourced=1
+fi
+if [[ "$_nodramas_sourced" -eq 0 ]]; then
   main "$@"
 fi

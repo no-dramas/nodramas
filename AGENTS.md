@@ -125,27 +125,43 @@ Put the heredoc in a function and call that in the `$( )` instead. `lint.sh`,
 `lint-config.sh` and `cases.sh` all do; keep it that way, and don't "tidy" it
 back.
 
-## bootstrap.sh is sourceable
+## bootstrap.sh runs three ways
 
-`bootstrap.sh` guards its last line — `main` runs only when the file is executed,
-not when it is sourced:
+It can be executed as a file, piped in (`curl | bash`), or sourced. Only the last
+must skip `main`:
 
 ```bash
-if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  main "$@"
+_nodramas_sourced=0
+if [[ -n "${BASH_SOURCE[0]:-}" && "${BASH_SOURCE[0]}" != "${0}" ]]; then
+  _nodramas_sourced=1
 fi
+[[ "$_nodramas_sourced" -eq 0 ]] && main "$@"
 ```
 
-That is what lets `cases.sh` (section 15) source it and call `clone_config_repo`
-directly, testing the `--config-repo` clone/pull/refuse logic without a real,
-slow, network bootstrap. Keep the guard. And keep `clone_config_repo` returning
-its result in `CONFIG_TARGET` rather than on stdout — it prints progress as it
-goes, and a `$(...)` caller would swallow the path along with it.
+The `:-` is load-bearing, not caution: piped via stdin there is no file, so
+`BASH_SOURCE` is **empty**, and a bare `${BASH_SOURCE[0]}` under `set -u` is an
+"unbound variable" crash before the first real line — the exact bug this once
+shipped with. The same `:-` guards the `REPO_DIR` derivation at the top.
+
+Two consequences of the piped path, both tested in `cases.sh` section 15:
+
+- **The engine isn't on disk yet.** `curl | bash` has `bootstrap.sh` but none of
+  the `playbooks/` or `roles/` it runs. `ensure_engine` clones the engine (from
+  `ENGINE_URL`, overridable via `$NODRAMAS_ENGINE_URL`) to `~/nodramas` — *after*
+  the prereq step, because a bare box has no git until then — and sets `REPO_DIR`
+  to it. Inside a real checkout it's a no-op. That is what makes the one-command
+  install genuinely one command: the piped script fetches the rest of itself.
+- **Sourcing is only for tests.** It loads the functions so section 15 can call
+  `clone_repo` and `ensure_engine` directly, without a real, slow, network
+  bootstrap. Keep the guard.
+
+`clone_repo` returns its result in `CLONED_PATH`, not on stdout — it prints
+progress as it goes, and a `$(...)` caller would swallow the path along with it.
 
 `--config` and `--config-repo` are the only two flags `bootstrap.sh` owns;
 everything else passes through to `ansible-playbook`. They are mutually exclusive
 (one names a path, one fetches it), and `--config-repo` clones *after* the prereq
-step, because a bare Linux box has no git until then.
+step, same reason as the engine.
 
 ## Testing a change
 

@@ -563,7 +563,7 @@ rm -rf "$BROKEN_DIR"
 section "15. bootstrap --config-repo fetches the config itself"
 # =============================================================================
 # The one-command path for a bare machine: bootstrap clones the config repo from
-# git, then runs. clone_config_repo is tested directly rather than through a full
+# git, then runs. clone_repo is tested directly rather than through a full
 # bootstrap — the main() guard makes bootstrap.sh sourceable, so its functions run
 # without kicking off a real (slow, network) install. Everything here works on a
 # git repo built from the fixture and served over a file:// URL, so it needs no
@@ -581,7 +581,7 @@ readonly CFGURL="file://${CFGSRC}"
 # Clone into a directory that isn't there: the from-scratch case.
 DEST_NEW="$(mktemp -d)/landing"
 # shellcheck source=/dev/null
-( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1
+( source "${REPO}/bootstrap.sh"; set +e; clone_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1
 assert_succeeds "clones a config repo that isn't on the machine yet" \
   test -f "${DEST_NEW}/config.yml"
 assert_succeeds "the clone is a real checkout, not a bare mirror" \
@@ -591,7 +591,7 @@ assert_succeeds "the clone is a real checkout, not a bare mirror" \
 # what's already there. This is what makes re-running bootstrap safe.
 rerun_status=0
 # shellcheck source=/dev/null
-( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1 \
+( source "${REPO}/bootstrap.sh"; set +e; clone_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1 \
   || rerun_status=$?
 assert_eq "a second --config-repo into the same dir updates, not errors" "0" "$rerun_status"
 assert_succeeds "the config is still there after the update" \
@@ -604,7 +604,7 @@ mkdir -p "$DEST_OCCUPIED"
 echo "not a repo" > "${DEST_OCCUPIED}/something"
 occupied_status=0
 # shellcheck source=/dev/null
-( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_OCCUPIED" ) > /dev/null 2>&1 \
+( source "${REPO}/bootstrap.sh"; set +e; clone_repo "$CFGURL" "$DEST_OCCUPIED" ) > /dev/null 2>&1 \
   || occupied_status=$?
 assert_true "refuses to clone over a non-git directory" \
   "$([[ $occupied_status -ne 0 ]] && echo 0 || echo 1)" \
@@ -624,7 +624,48 @@ assert_true "--config-repo with no URL says it needs one" \
   "$([[ "$noval_out" == *"git URL"* ]] && echo 0 || echo 1)" \
   "got: $(tail -1 <<< "$noval_out")"
 
-rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")"
+# Piped via stdin — `curl | bash` — there is no file, so BASH_SOURCE is empty.
+# That once tripped `set -u` with "unbound variable" before a single line ran.
+# Feed the script in on stdin with an arg that fails fast in parse_args, and prove
+# the crash is gone and control reached the parser. This is the exact bug report.
+piped_out="$(cat "${REPO}/bootstrap.sh" | bash -s -- --config-repo 2>&1 || true)"
+assert_true "piped via stdin, no 'unbound variable' from BASH_SOURCE" \
+  "$([[ "$piped_out" != *"unbound variable"* ]] && echo 0 || echo 1)" \
+  "got: $piped_out"
+assert_true "piped via stdin, main still runs and reaches arg parsing" \
+  "$([[ "$piped_out" == *"git URL"* ]] && echo 0 || echo 1)" \
+  "got: $(tail -1 <<< "$piped_out")"
+
+# The piped path also has to fetch the ENGINE: curl|bash has bootstrap.sh but none
+# of the playbooks or roles it runs. ensure_engine clones them. Test it against a
+# git repo built from this very engine, served over file:// — no network.
+ENGSRC="$(mktemp -d)/engsrc"
+cp -R "$REPO" "$ENGSRC"
+rm -rf "${ENGSRC}/.git"
+(
+  cd "$ENGSRC" \
+    && git init -q -b main \
+    && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t add -A \
+    && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm init
+) > /dev/null 2>&1
+ENGDEST="$(mktemp -d)/enginedest"
+# REPO_DIR is forced empty inside the subshell to stand in for the piped case,
+# where there is no checkout on disk. NODRAMAS_ENGINE_URL is read at source time,
+# so it's exported before the source.
+# shellcheck source=/dev/null
+(
+  export NODRAMAS_ENGINE_URL="file://${ENGSRC}" NODRAMAS_ENGINE="$ENGDEST"
+  source "${REPO}/bootstrap.sh"
+  set +e
+  # shellcheck disable=SC2034  # read by ensure_engine, in the sourced file
+  REPO_DIR=""
+  ensure_engine
+) > /dev/null 2>&1
+assert_succeeds "ensure_engine clones the engine when no checkout is present" \
+  test -f "${ENGDEST}/playbooks/main.yml"
+
+rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")" \
+  "$(dirname "$ENGSRC")" "$(dirname "$ENGDEST")"
 
 # =============================================================================
 section "16. The fixture survived the suite"
