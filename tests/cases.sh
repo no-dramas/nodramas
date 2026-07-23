@@ -202,19 +202,53 @@ while IFS='|' read -r dest src; do
 done < <(manifest dotfiles_trees agents_trees claude_trees)
 
 # =============================================================================
-section "3. The only symlinks are the two that make one config serve every harness"
+section "3. Symlinks point one config at every harness — and coexist with Claude's own"
 # =============================================================================
+# CLAUDE.md is a single-file link into the shared layer.
 while IFS='|' read -r dest src; do
   [[ -n "$dest" ]] || continue
   assert_symlink_to "$dest" "$src"
 done < <(manifest claude_symlinks)
 assert_succeeds "Claude reads AGENTS.md through the link" test -f "${HOME}/.claude/CLAUDE.md"
-assert_succeeds "Claude finds the skills through the link" \
+
+# Skills are different: ~/.claude/skills must stay a REAL directory, because
+# Claude installs its own skills into it. Each shared skill is symlinked in beside
+# whatever Claude put there.
+assert_is_dir "${HOME}/.claude/skills"
+assert_symlink_to "${HOME}/.claude/skills/${SKILL}" "${HOME}/.agents/skills/${SKILL}"
+assert_succeeds "Claude reads a shared skill through its per-skill link" \
   test -f "${HOME}/.claude/skills/${SKILL}/SKILL.md"
+
+# Coexistence — the whole point. A skill Claude installed itself (a real dir it
+# writes straight into ~/.claude/skills) must survive a run untouched, and the
+# shared links must sit right beside it. This is the case the old single
+# ~/.claude/skills -> ~/.agents/skills symlink got wrong: the first such install
+# either failed the run or leaked into the shared layer.
+mkdir -p "${HOME}/.claude/skills/impeccable-fake"
+echo "installed by Claude, not us" > "${HOME}/.claude/skills/impeccable-fake/SKILL.md"
+playbook > "$LOG" 2>&1
+assert_succeeds "a skill Claude installed itself survives a run" \
+  test -f "${HOME}/.claude/skills/impeccable-fake/SKILL.md"
+assert_is_dir "${HOME}/.claude/skills/impeccable-fake"
+assert_symlink_to "${HOME}/.claude/skills/${SKILL}" "${HOME}/.agents/skills/${SKILL}"
+rm -rf "${HOME}/.claude/skills/impeccable-fake"
+
+# Migration: a machine that ran the OLD layout has ~/.claude/skills as a whole-dir
+# symlink into ~/.agents/skills. The run must turn it back into a REAL directory
+# and link each shared skill in — without writing the per-skill links THROUGH the
+# old link into the shared layer, and without deleting the link's target. Recreate
+# the old layout and let the playbook migrate it.
+rm -rf "${HOME}/.claude/skills"
+ln -s "${HOME}/.agents/skills" "${HOME}/.claude/skills"
+playbook > "$LOG" 2>&1
+assert_is_dir "${HOME}/.claude/skills"
+assert_symlink_to "${HOME}/.claude/skills/${SKILL}" "${HOME}/.agents/skills/${SKILL}"
+assert_succeeds "the migration left the shared skill's real content in place" \
+  test -f "${HOME}/.agents/skills/${SKILL}/SKILL.md"
 
 # The regression this design exists to prevent: delete the checkout, keep working.
 # Both repos, not just the engine — a link into the config repo would be the same
-# bug wearing different clothes.
+# bug wearing different clothes. Per-skill links point into ~/.agents, never a repo.
 assert_empty "nothing in \$HOME points into the engine repo" \
   "$(links_pointing_at "$REPO")"
 assert_empty "nothing in \$HOME points into the config repo" \
@@ -330,6 +364,8 @@ echo "gone" > "${FIXTURE}/agents/skills/doomed-skill/SKILL.md"
 playbook > "$LOG" 2>&1
 assert_succeeds "a skill the config repo ships is deployed" \
   test -f "${HOME}/.agents/skills/doomed-skill/SKILL.md"
+# It is also linked into Claude's skills dir, right where Claude looks.
+assert_symlink_to "${HOME}/.claude/skills/doomed-skill" "${HOME}/.agents/skills/doomed-skill"
 
 rm -rf "${FIXTURE}/agents/skills/doomed-skill"
 playbook > "$LOG" 2>&1
@@ -337,8 +373,12 @@ assert_absent "${HOME}/.config/shell/${DOOMED}" \
   "a module the config repo no longer ships is removed"
 assert_absent "${HOME}/.agents/skills/doomed-skill" \
   "a skill the config repo no longer ships is removed, directory and all"
+# And its per-skill link in Claude's dir goes with it — no dangling link left over.
+assert_absent "${HOME}/.claude/skills/doomed-skill" \
+  "the dropped skill's link in Claude's dir is pruned too"
 assert_succeeds "the skills that remain are untouched" \
   test -f "${HOME}/.agents/skills/${SKILL}/SKILL.md"
+assert_symlink_to "${HOME}/.claude/skills/${SKILL}" "${HOME}/.agents/skills/${SKILL}"
 
 # Put the fixture back before anything fingerprints it.
 cp "${LOG%/*}/doomed.bak" "${FIXTURE}/dotfiles/shell/${DOOMED}"

@@ -35,8 +35,8 @@
 # Copying onto a symlink writes THROUGH it — into this repo — instead of
 # replacing it. Unlink the destinations the old symlink-based layout created,
 # then copy real files over the top. A no-op once a machine has run this version.
-# The two symlinks we still want (CLAUDE.md, skills) are created further down and
-# are not in these lists, so they are never touched here.
+# The CLAUDE.md symlink and the per-skill links are created further down and are
+# not in these lists, so they are never touched here.
 - name: Check what is at each destination
   ansible.builtin.stat:
     path: "{{ item.dest }}"
@@ -75,10 +75,10 @@
   vars:
     tree_root: "{{ agents_dir }}"
 
-# Claude looks for ~/.claude/CLAUDE.md and ~/.claude/skills; both are shared with
-# every other harness, so point them at the copies in ~/.agents rather than
-# keeping two copies in sync. These links resolve inside $HOME — nothing here
-# depends on this repo still being checked out.
+# Single-file symlinks into the shared layer — CLAUDE.md -> ~/.agents/AGENTS.md.
+# Shared with every other harness, so point at the copy in ~/.agents rather than
+# keeping two in sync. Resolves inside $HOME; nothing here depends on this repo
+# still being checked out.
 - name: Point Claude at the shared agent config
   ansible.builtin.file:
     src: "{{ item.src }}"
@@ -88,3 +88,92 @@
   loop: "{{ claude_symlinks }}"
   loop_control:
     label: "{{ item.dest }} -> {{ item.src }}"
+
+# Skills are the one place Claude WRITES into its own config dir: it installs
+# skills (and plugins install them) straight into ~/.claude/skills/<name>. So a
+# single ~/.claude/skills -> ~/.agents/skills symlink is wrong — the first skill
+# Claude installs finds a symlink where it wants a directory, and either the run
+# fails ("refusing to convert") or Claude's skill lands in the shared layer.
+#
+# Instead ~/.claude/skills stays a REAL directory that BOTH sides populate:
+# Claude drops its own skills in as real dirs, and we symlink each shared skill
+# in beside them. Claude reads every ~/.claude/skills/*/SKILL.md, following the
+# symlinks, so the two coexist. Same category as ~/.claude/hooks and nvim's dir:
+# the app writes here too, so manage only what we put here and leave the rest.
+- name: Manage the shared skills inside Claude's own skills dir
+  when: claude_skill_dir | default({}) | length > 0
+  block:
+    # A machine that ran the OLD layout has ~/.claude/skills as a whole-dir symlink
+    # into ~/.agents/skills. `state: directory` follows that link and acts on its
+    # TARGET, leaving the link itself in place — so every per-skill link below would
+    # then be written straight THROUGH it into the shared layer, a self-referential
+    # mess. Unlink it first so the steps below run against a clean real directory.
+    # `state: absent` on the link removes only the link, never its target. A no-op
+    # once a machine has migrated: the dest is a real dir and this is skipped.
+    - name: Check whether Claude's skills dir is an old whole-dir symlink
+      ansible.builtin.stat:
+        path: "{{ claude_skill_dir.dest }}"
+        follow: false
+      register: claude_skill_dir_stat
+
+    - name: Remove the old whole-dir skills symlink before recreating it real
+      ansible.builtin.file:
+        path: "{{ claude_skill_dir.dest }}"
+        state: absent
+      when: claude_skill_dir_stat.stat.islnk | default(false)
+
+    - name: Ensure Claude's skills directory exists (real, not a link)
+      ansible.builtin.file:
+        path: "{{ claude_skill_dir.dest }}"
+        state: directory
+        mode: "0755"
+
+    - name: List the shared skills to link in
+      ansible.builtin.find:
+        paths: "{{ claude_skill_dir.source }}"
+        file_type: directory
+        recurse: false
+      register: shared_skills
+
+    - name: Link each shared skill into Claude's skills dir
+      ansible.builtin.file:
+        src: "{{ item.path }}"
+        dest: "{{ claude_skill_dir.dest }}/{{ item.path | basename }}"
+        state: link
+        force: true
+      loop: "{{ shared_skills.files }}"
+      loop_control:
+        label: "{{ claude_skill_dir.dest }}/{{ item.path | basename }}"
+
+    # Prune the links WE created that the source no longer ships. Only symlinks
+    # pointing back into the source are candidates — matched on the raw link
+    # target, which stat reports even when the link dangles (a dropped skill).
+    # A real directory (a skill Claude installed itself) is never a symlink, so
+    # it is never a candidate and always survives.
+    - name: List the symlinks currently in Claude's skills dir
+      ansible.builtin.find:
+        paths: "{{ claude_skill_dir.dest }}"
+        file_type: link
+        recurse: false
+      register: claude_skill_links
+
+    - name: Resolve where each of those symlinks points
+      ansible.builtin.stat:
+        path: "{{ item.path }}"
+        follow: false
+      loop: "{{ claude_skill_links.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      register: claude_skill_link_stats
+
+    - name: Remove shared-skill links the source no longer ships
+      ansible.builtin.file:
+        path: "{{ item.stat.path }}"
+        state: absent
+      loop: "{{ claude_skill_link_stats.results }}"
+      loop_control:
+        label: "{{ item.stat.path | default('') }}"
+      when:
+        - item.stat.islnk | default(false)
+        - (item.stat.lnk_target | default('')).startswith(claude_skill_dir.source ~ '/')
+        - (item.stat.path | basename) not in (shared_skills.files | map(attribute='path') | map('basename') | list)

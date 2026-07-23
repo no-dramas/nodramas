@@ -15,7 +15,8 @@
 #   git/gitconfig            a dest under ~/.config, not just ~
 #   agents/AGENTS.md         the ~/.claude/CLAUDE.md symlink has something to
 #                            point at
-#   agents/skills/           the ~/.claude/skills symlink, and skills pruning
+#   agents/skills/           per-skill links into ~/.claude/skills, coexistence
+#                            with a skill Claude installed, and skills pruning
 #   agents/claude/           settings.json's hook shells out to jq, so "every
 #                            tool we configure is installed" has a case; the
 #                            statusline script's 0755 proves the mode survives
@@ -67,10 +68,20 @@ claude_files:
 # would be shipped back over theirs on every run, permanently stale.
 claude_trees: []
 
-# Both sides inside $HOME. `src` is the link target, not a file in this repo —
-# which is why the engine does not check it for existence under config_root.
+# Single-file links into the shared layer, both sides inside $HOME. `src` is the
+# link target, not a file in this repo — which is why the engine does not check
+# it for existence under config_root.
 claude_symlinks:
   - src: "{{ agents_home }}/AGENTS.md"
     dest: "{{ claude_home }}/CLAUDE.md"
-  - src: "{{ agents_home }}/skills"
-    dest: "{{ claude_home }}/skills"
+
+# Skills are NOT a single symlink. Claude installs its own skills into
+# ~/.claude/skills/<name>, so that directory must stay a real directory, not a
+# link. The engine keeps ~/.claude/skills real and symlinks each shared skill
+# from `source` into it — so Claude's own skills and the shared ones coexist, and
+# only the links the engine created are ever pruned. (Section 3 of the suite
+# exercises exactly this: a planted real dir survives, a dropped shared skill's
+# link is removed.)
+claude_skill_dir:
+  source: "{{ agents_home }}/skills"
+  dest: "{{ claude_home }}/skills"

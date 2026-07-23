@@ -57,10 +57,13 @@ git -C ~/nodramas-config diff              # check it's what you meant
 git -C ~/nodramas-config add -A && git -C ~/nodramas-config commit
 ```
 
-The only symlinks it creates are `~/.claude/CLAUDE.md -> ~/.agents/AGENTS.md` and
-`~/.claude/skills -> ~/.agents/skills`. Both resolve inside `$HOME`, never into a
-repo — which is what lets one `AGENTS.md` and one set of skills serve every agent
-harness, and what makes deleting either checkout harmless.
+It links Claude at the shared layer inside `$HOME`, never into a repo — which is
+what lets one `AGENTS.md` and one set of skills serve every agent harness, and
+makes deleting either checkout harmless. `~/.claude/CLAUDE.md` is a single link to
+`~/.agents/AGENTS.md`. Skills are handled differently: because Claude installs its
+own skills into `~/.claude/skills/`, that stays a **real directory**, and each
+shared skill is symlinked in beside whatever Claude put there — so the two
+coexist, and only the links nodramas created are ever pruned.
 
 ## Quickstart
 
@@ -136,8 +139,8 @@ dotfiles/      lands in ~ and ~/.config
 agents/        lands in ~/.agents and ~/.claude
 ```
 
-`config.yml` needs seven keys, each a list (`[]` if you have none). Entries are
-`{src, dest}`; trees also take `prune`:
+`config.yml` needs seven list keys (`[]` if you have none; entries are
+`{src, dest}`, trees also take `prune`), plus `claude_skill_dir`:
 
 ```yaml
 dotfiles_files:                          # single files
@@ -153,7 +156,11 @@ agents_files: []                         # -> ~/.agents  (src relative to agents
 agents_trees: []
 claude_files: []                         # -> ~/.claude
 claude_trees: []
-claude_symlinks: []                      # links inside $HOME; src is the target
+claude_symlinks: []                      # single-file links inside $HOME
+
+claude_skill_dir:                        # link each shared skill into ~/.claude/skills,
+  source: "{{ agents_home }}/skills"     # which stays a real dir so Claude's own
+  dest: "{{ claude_home }}/skills"       # installed skills coexist
 ```
 
 `prune: true` deletes anything at the destination the repo no longer ships. Turn
@@ -253,10 +260,10 @@ with no config of yours anywhere on the machine** — if CI ever needed a privat
 repo or a secret, the engine/config split would have failed.
 
 The integration suite is a real playbook run followed by assertions about the
-machine it leaves behind: copies are copies, the two symlinks point where they
-should, prune removes what the repo dropped, a re-run is `changed=0`, preflight
-fails usefully on each separate way a config can be broken, and both checkouts
-come out byte-for-byte unchanged.
+machine it leaves behind: copies are copies, the shared links point where they
+should and coexist with a skill Claude installed itself, prune removes what the
+repo dropped, a re-run is `changed=0`, preflight fails usefully on each separate
+way a config can be broken, and both checkouts come out byte-for-byte unchanged.
 
 **A green run on macOS does not mean it works on Linux**, which is why CI runs
 both natively and `make test` uses a container. Every one of these passed on macOS

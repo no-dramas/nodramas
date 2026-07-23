@@ -33,10 +33,21 @@ Two directions, one manifest:
 Both read the same `dest`/`src` map — `config.yml` in the config repo — so they
 cannot drift. A new entry there is picked up by both, and by `backup`, for free.
 
-The only symlinks the playbook creates are `~/.claude/CLAUDE.md ->
-~/.agents/AGENTS.md` and `~/.claude/skills -> ~/.agents/skills`. Both resolve
-inside `$HOME`, never into either repo. That's what lets one AGENTS.md and one
-set of skills serve every harness.
+The symlinks the playbook creates resolve inside `$HOME`, never into either repo
+— that's what lets one AGENTS.md and one set of skills serve every harness.
+`~/.claude/CLAUDE.md -> ~/.agents/AGENTS.md` is a single link. **Skills are not.**
+Claude installs its own skills into `~/.claude/skills/`, so that directory stays a
+real directory and the engine symlinks each shared skill from `~/.agents/skills`
+*into* it, beside whatever Claude put there. Only the per-skill links the engine
+created are pruned — matched on the raw link target, so a real dir Claude
+installed is never a candidate. A single `~/.claude/skills -> ~/.agents/skills`
+link — which is what this once did — breaks the first time Claude installs a
+skill: it finds a link where it needs a directory, and the run fails with
+"refusing to convert." A machine still on that old layout is migrated first: the
+role unlinks the whole-dir symlink, then recreates `~/.claude/skills` as a real
+directory before linking the shared skills in, so the upgrade is clean and
+idempotent. See `roles/agents/tasks/main.yml` and the `claude_skill_dir`
+manifest key.
 
 `playbooks/main.yml` runs six roles in order:
 `preflight` → `backup` → `homebrew` → `packages` → `dotfiles` → `agents`.
