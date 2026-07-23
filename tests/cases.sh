@@ -560,11 +560,80 @@ assert_true "it lists the paths that config actually names" \
 rm -rf "$BROKEN_DIR"
 
 # =============================================================================
-section "15. The fixture survived the suite"
+section "15. bootstrap --config-repo fetches the config itself"
+# =============================================================================
+# The one-command path for a bare machine: bootstrap clones the config repo from
+# git, then runs. clone_config_repo is tested directly rather than through a full
+# bootstrap — the main() guard makes bootstrap.sh sourceable, so its functions run
+# without kicking off a real (slow, network) install. Everything here works on a
+# git repo built from the fixture and served over a file:// URL, so it needs no
+# network and no remote.
+CFGSRC="$(mktemp -d)/cfgsrc"
+cp -R "$FIXTURE" "$CFGSRC"
+(
+  cd "$CFGSRC" \
+    && git init -q -b main \
+    && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t add -A \
+    && git -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -qm init
+) > /dev/null 2>&1
+readonly CFGURL="file://${CFGSRC}"
+
+# Clone into a directory that isn't there: the from-scratch case.
+DEST_NEW="$(mktemp -d)/landing"
+# shellcheck source=/dev/null
+( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1
+assert_succeeds "clones a config repo that isn't on the machine yet" \
+  test -f "${DEST_NEW}/config.yml"
+assert_succeeds "the clone is a real checkout, not a bare mirror" \
+  test -d "${DEST_NEW}/dotfiles"
+
+# Run it again at the same path: updates instead of failing, and never touches
+# what's already there. This is what makes re-running bootstrap safe.
+rerun_status=0
+# shellcheck source=/dev/null
+( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_NEW" ) > /dev/null 2>&1 \
+  || rerun_status=$?
+assert_eq "a second --config-repo into the same dir updates, not errors" "0" "$rerun_status"
+assert_succeeds "the config is still there after the update" \
+  test -f "${DEST_NEW}/config.yml"
+
+# Refuse to clone over a directory that exists but isn't a git repo — clobbering
+# it would be the kind of surprise this whole project is named against.
+DEST_OCCUPIED="$(mktemp -d)/occupied"
+mkdir -p "$DEST_OCCUPIED"
+echo "not a repo" > "${DEST_OCCUPIED}/something"
+occupied_status=0
+# shellcheck source=/dev/null
+( source "${REPO}/bootstrap.sh"; set +e; clone_config_repo "$CFGURL" "$DEST_OCCUPIED" ) > /dev/null 2>&1 \
+  || occupied_status=$?
+assert_true "refuses to clone over a non-git directory" \
+  "$([[ $occupied_status -ne 0 ]] && echo 0 || echo 1)" \
+  "it should have failed rather than overwrite ${DEST_OCCUPIED}"
+
+# The two flags do one job two ways; giving both is a contradiction. This fails
+# in parse_args, before a single tool is installed — so the check is also proof
+# the argument handling rejects it up front, not half way through a run.
+both_out="$("${REPO}/bootstrap.sh" --config "$FIXTURE" --config-repo "$CFGURL" 2>&1 || true)"
+assert_true "--config and --config-repo together is refused, fast" \
+  "$([[ "$both_out" == *"pass one"* ]] && echo 0 || echo 1)" \
+  "got: $(tail -1 <<< "$both_out")"
+
+# And --config-repo with nothing after it names what it wanted.
+noval_out="$("${REPO}/bootstrap.sh" --config-repo 2>&1 || true)"
+assert_true "--config-repo with no URL says it needs one" \
+  "$([[ "$noval_out" == *"git URL"* ]] && echo 0 || echo 1)" \
+  "got: $(tail -1 <<< "$noval_out")"
+
+rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")"
+
+# =============================================================================
+section "16. The fixture survived the suite"
 # =============================================================================
 # Everything above ran against it, and several cases deliberately broke and
 # restored it. If it did not come out identical, some assertion above tested a
-# fixture that had already been mangled by the one before it.
+# fixture that had already been mangled by the one before it. Section 15 clones
+# the fixture elsewhere and works entirely outside the checkout, so it must not
+# move this number either.
 assert_eq "the checkout is byte-for-byte what it was at the start" \
   "$REPO_BEFORE" "$(repo_fingerprint)"
 

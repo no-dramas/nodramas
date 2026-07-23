@@ -2,15 +2,22 @@
 #
 # Bootstrap a machine from nothing to a full nodramas run, on macOS or Linux.
 #
-#   ./bootstrap.sh                       # everything
-#   ./bootstrap.sh --config ~/my-config  # where your config repo lives
-#   ./bootstrap.sh --tags dotfiles       # any ansible-playbook args pass straight through
-#   ./bootstrap.sh --check --diff        # dry run
+#   ./bootstrap.sh                          # everything
+#   ./bootstrap.sh --config ~/my-config     # a config repo you already have here
+#   ./bootstrap.sh --config-repo <git-url>  # clone your config repo, then run
+#   ./bootstrap.sh --tags dotfiles          # any ansible-playbook args pass through
+#   ./bootstrap.sh --check --diff           # dry run
 #
 # This repo is the engine: it ships nothing that lands in your $HOME. Every byte
 # of that comes from a config repo, found the same four ways the playbook finds
-# it (inventory/group_vars/all.yml) — --config here is the first of them. Without
-# one, the playbook's preflight role says so and tells you how to make one.
+# it (inventory/group_vars/all.yml). --config points at one you already have;
+# --config-repo fetches one from git so a bare machine is a single command:
+#
+#   curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/bootstrap.sh \
+#     | bash -s -- --config-repo git@github.com:you/your-config.git
+#
+# Without either, the playbook's preflight role says so and tells you how to make
+# a config repo. The two are mutually exclusive: one names a path, one fetches it.
 #
 # This exists because of a chicken-and-egg: the playbook installs the tools, but
 # it needs Ansible to run, and Ansible comes from Homebrew, and on Linux Homebrew
@@ -216,11 +223,57 @@ report_login_shell() {
   printf '\n'
 }
 
-# --config is ours; everything else is ansible-playbook's and passes through
-# untouched. Translated to -e config_root=, which outranks every other way of
-# resolving it — so the flag means what it looks like it means.
+# Make the config repo named by --config-repo present and current at `target`,
+# and leave that path in CONFIG_TARGET. Clones it if it isn't there; updates it if
+# it is; and never clobbers local edits — that directory is your config, not ours
+# to reset.
+#
+# The result comes back in a global rather than on stdout because this prints
+# progress as it goes, and a caller capturing "$(clone_config_repo ...)" would
+# swallow those lines along with the path.
+#
+# Runs AFTER the prerequisite step, not during argument parsing: it needs git,
+# which a bare Linux box doesn't have until install_linux_prereqs puts it there.
+clone_config_repo() { # url target
+  local url="$1" target="$2"
+  CONFIG_TARGET=""
+
+  if [[ -e "${target}/.git" ]]; then
+    local origin
+    origin="$(git -C "$target" remote get-url origin 2>/dev/null || true)"
+    if [[ -n "$origin" && "$origin" != "$url" ]]; then
+      info "note: ${target} tracks ${origin}, not the URL you gave — leaving its remote alone"
+    fi
+    # --ff-only, and tolerate failure: a fast-forward is a safe update, but if the
+    # checkout has local commits or edits, refusing to touch it beats surprising
+    # you by resetting your own config. Use what's there and say so.
+    if git -C "$target" pull --ff-only --quiet 2>/dev/null; then
+      skip "updated ${target}"
+    else
+      info "using ${target} as it is (local changes, or history has diverged)"
+    fi
+  elif [[ -e "$target" ]]; then
+    die "${target} exists but is not a git repo. Move it aside, or clone your config there yourself and use --config ${target}."
+  else
+    info "cloning ${url} -> ${target}"
+    git clone --quiet "$url" "$target" \
+      || die "could not clone ${url}. Check the URL, and that this machine can reach it (SSH key / gh auth for a private repo)."
+  fi
+
+  CONFIG_TARGET="$target"
+}
+
+# --config and --config-repo are ours; everything else is ansible-playbook's and
+# passes through untouched. --config is translated to -e config_root= here;
+# --config-repo can't be, because the clone needs git and so must wait for the
+# prereq step — parse_args only records the URL, and main does the clone.
+#
+# -e config_root= outranks every other way of resolving it, so either flag means
+# exactly what it looks like it means.
 parse_args() {
   PLAYBOOK_ARGS=()
+  CONFIG_REPO_URL=""
+  local config_path_given=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --config)
@@ -230,10 +283,19 @@ parse_args() {
         # then resolve against the wrong directory.
         [[ -d "$2" ]] || die "--config ${2}: no such directory. To build one: make scaffold DIR=${2}"
         PLAYBOOK_ARGS+=(-e "config_root=$(cd -- "$2" && pwd)")
+        config_path_given=1
         shift 2
         ;;
       --config=*)
         set -- --config "${1#--config=}" "${@:2}"
+        ;;
+      --config-repo)
+        [[ $# -ge 2 ]] || die "--config-repo needs a git URL to clone (e.g. git@github.com:you/your-config.git)"
+        CONFIG_REPO_URL="$2"
+        shift 2
+        ;;
+      --config-repo=*)
+        set -- --config-repo "${1#--config-repo=}" "${@:2}"
         ;;
       *)
         PLAYBOOK_ARGS+=("$1")
@@ -241,13 +303,18 @@ parse_args() {
         ;;
     esac
   done
+
+  # One names a path you have, the other fetches one — giving both is a
+  # contradiction, not a merge. Say so rather than silently picking a winner.
+  if [[ -n "$CONFIG_REPO_URL" && "$config_path_given" -eq 1 ]]; then
+    die "--config and --config-repo do the same job two ways — pass one. --config uses a path you already have; --config-repo clones a URL."
+  fi
 }
 
 main() {
   printf '%snodramas%s — bootstrapping %s\n' "$BOLD" "$RESET" "$OS"
 
   parse_args "$@"
-  set -- ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
 
   if [[ "$OS" == "Darwin" ]]; then
     install_macos_prereqs
@@ -258,11 +325,27 @@ main() {
   install_homebrew
   install_ansible
   install_collections
-  run_playbook "$@"
+
+  # Now that git is here, fetch the config repo if one was named by --config-repo,
+  # and point the playbook at it. Its default home is ~/nodramas-config — which is
+  # also where the playbook looks by default (resolution step 4) — or wherever
+  # $NODRAMAS_CONFIG says. -e config_root= is added last, so it wins outright.
+  if [[ -n "${CONFIG_REPO_URL:-}" ]]; then
+    step "Config repo"
+    clone_config_repo "$CONFIG_REPO_URL" "${NODRAMAS_CONFIG:-${HOME}/nodramas-config}"
+    PLAYBOOK_ARGS+=(-e "config_root=${CONFIG_TARGET}")
+  fi
+
+  run_playbook ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
 
   step "Done"
   report_login_shell
   info "Open a new shell, or: exec zsh"
 }
 
-main "$@"
+# Run only when executed, not when sourced. Sourcing loads the functions above so
+# they can be tested in isolation (tests/cases.sh does this for clone_config_repo)
+# without kicking off a real bootstrap.
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi

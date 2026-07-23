@@ -125,6 +125,28 @@ Put the heredoc in a function and call that in the `$( )` instead. `lint.sh`,
 `lint-config.sh` and `cases.sh` all do; keep it that way, and don't "tidy" it
 back.
 
+## bootstrap.sh is sourceable
+
+`bootstrap.sh` guards its last line — `main` runs only when the file is executed,
+not when it is sourced:
+
+```bash
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
+```
+
+That is what lets `cases.sh` (section 15) source it and call `clone_config_repo`
+directly, testing the `--config-repo` clone/pull/refuse logic without a real,
+slow, network bootstrap. Keep the guard. And keep `clone_config_repo` returning
+its result in `CONFIG_TARGET` rather than on stdout — it prints progress as it
+goes, and a `$(...)` caller would swallow the path along with it.
+
+`--config` and `--config-repo` are the only two flags `bootstrap.sh` owns;
+everything else passes through to `ansible-playbook`. They are mutually exclusive
+(one names a path, one fetches it), and `--config-repo` clones *after* the prereq
+step, because a bare Linux box has no git until then.
+
 ## Testing a change
 
 ```bash

@@ -64,10 +64,32 @@ harness, and what makes deleting either checkout harmless.
 
 ## Quickstart
 
-You need a config repo. Build one from the machine you are on:
+**Already have a config repo?** One command sets up a bare machine — the engine
+fetches your config and runs:
 
 ```bash
-git clone https://github.com/<you>/nodramas ~/nodramas
+curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/bootstrap.sh \
+  | bash -s -- --config-repo git@github.com:you/your-config.git
+```
+
+`--config-repo` clones your config to `~/nodramas-config` (or `$NODRAMAS_CONFIG`),
+then runs. A private repo still needs this machine's SSH key or `gh` auth to
+clone — the flag removes the manual `git clone`, not the need to authenticate to
+your own repo. Re-running fast-forwards it, and never clobbers local edits.
+
+Prefer to see the steps? Clone both by hand — the engine to run, your config for
+it to read:
+
+```bash
+git clone https://github.com/no-dramas/nodramas ~/nodramas
+git clone git@github.com:you/your-config.git    ~/nodramas-config   # resolution step 4
+cd ~/nodramas && make check && make install
+```
+
+**Don't have a config repo yet?** Build one from the machine you are on:
+
+```bash
+git clone https://github.com/no-dramas/nodramas ~/nodramas
 cd ~/nodramas
 
 make requirements                        # what does this want from me?
@@ -87,9 +109,6 @@ manifest for what it finds, commenting out the rest. It writes the **manifest,
 not the files** — that order matters, because `make pull` only copies paths the
 manifest names, so an empty manifest would pull nothing, forever.
 
-Already have a config repo? Clone it to `~/nodramas-config` and skip to
-`make check`.
-
 ## Where your config is found
 
 First hit wins:
@@ -104,6 +123,9 @@ First hit wins:
 If none of them resolve, the run stops before touching anything and tells you all
 four. `make requirements` prints the same thing without failing, against whatever
 you have.
+
+`--config-repo <url>` is a shortcut, not a fifth location: it clones the repo to
+`~/nodramas-config` (or `$NODRAMAS_CONFIG`) and then resolves it as `-e config_root=`.
 
 ## What a config repo looks like
 
@@ -168,10 +190,16 @@ playbook — and every step is a no-op once done. Any `ansible-playbook` argumen
 passes straight through:
 
 ```bash
-./bootstrap.sh --config ~/nodramas-config
+./bootstrap.sh --config ~/nodramas-config           # a config repo you already have
+./bootstrap.sh --config-repo git@github.com:you/c.git  # clone one, then run
 ./bootstrap.sh --tags dotfiles
 ./bootstrap.sh --check --diff
 ```
+
+`--config` points at a config repo already on disk; `--config-repo` clones one
+from git first (to `~/nodramas-config`, or `$NODRAMAS_CONFIG`). Pass one or the
+other, not both. Everything else is an `ansible-playbook` argument and passes
+straight through.
 
 ## How a run goes
 
