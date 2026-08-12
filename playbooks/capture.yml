@@ -87,7 +87,7 @@
     - name: Where to look next
       ansible.builtin.debug:
         msg:
-          - "Captured the machine's config into {{ config_root }}."
+          - "Captured the machine's config into {{ config_root }} (resolved via {{ config_root_source }})."
           - "Review it:   git -C {{ config_root }} status"
           - "Diff it:     git -C {{ config_root }} diff"
           - "Nothing was committed, and the machine was not touched."

@@ -450,6 +450,10 @@ before_capture="$(repo_fingerprint)"
 capture > "$LOG" 2>&1
 assert_eq "capture after a clean deploy runs without failure" "0" \
   "$(recap_field failed "$LOG")"
+# Pull names where it wrote and how that path was chosen, so you diff the repo you
+# meant to — the fix for "I ran make pull and don't know if it landed anywhere."
+assert_succeeds "capture names the config repo it wrote to, and how it was resolved" \
+  grep -q "resolved via" "$LOG"
 assert_eq "capture pulls nothing back that isn't already in the repo" \
   "$before_capture" "$(repo_fingerprint)"
 
@@ -572,6 +576,13 @@ assert_true "the unbroken fixture passes preflight" \
   "$(grep -A4 'fatal:' <<< "$out_ok" | head -5)"
 assert_true "preflight says what it is about to apply" \
   "$([[ "$out_ok" == *"Config OK"* ]] && echo 0 || echo 1)"
+# It names the config repo AND how it was resolved — the line that makes a
+# wrong-repo pick obvious instead of silent. preflight_output passes -e, so the
+# source must read exactly that.
+assert_true "preflight says which config it read and how it was resolved" \
+  "$([[ "$out_ok" == *"$FIXTURE"* && "$out_ok" == *"resolved via explicit -e config_root="* ]] && echo 0 || echo 1)" \
+  "expected the path and 'resolved via explicit -e config_root=' in:
+       $(grep -i 'config ok' <<< "$out_ok" | head -2)"
 
 # =============================================================================
 section "14. make requirements explains itself with no config at all"

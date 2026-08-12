@@ -28,12 +28,30 @@ home_dir: "{{ ansible_facts['env']['HOME'] }}"
 #
 # Nothing here checks that the path is usable — the preflight role does that, and
 # says what to do about it. This only decides which path to look at.
-config_root: >-
+#
+# The default (methods 2-4) is computed once, on its own, so config_root and
+# config_root_source below can't disagree about it. An explicit -e config_root=
+# (method 1) overrides config_root but NOT this — which is exactly how we tell an
+# override apart from the file's own choice: the two values differ.
+config_root_default: >-
   {{
     lookup('env', 'NODRAMAS_CONFIG')
     if lookup('env', 'NODRAMAS_CONFIG') | length > 0
     else (repo_root ~ '/config') if (repo_root ~ '/config') is exists
     else (home_dir ~ '/nodramas-config')
+  }}
+config_root: "{{ config_root_default }}"
+
+# How config_root was chosen, so every run says not just which config it read but
+# why that one — the line that turns a silent wrong-repo pick into an obvious one.
+# config_root != config_root_default means -e overrode it (bootstrap's --config
+# and --config-repo both translate to -e, so they land here too).
+config_root_source: >-
+  {{
+    'explicit -e config_root=' if config_root != config_root_default
+    else '$NODRAMAS_CONFIG' if lookup('env', 'NODRAMAS_CONFIG') | length > 0
+    else repo_root ~ '/config (symlink)' if (repo_root ~ '/config') is exists
+    else 'default ~/nodramas-config'
   }}
 
 # Where the config repo's two halves live. The roles read src paths relative to

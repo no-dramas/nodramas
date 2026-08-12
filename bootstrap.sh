@@ -214,6 +214,17 @@ run_playbook() {
   ansible-playbook "$playbook" "$@"
 }
 
+# The config repo this run used, for the closing summary — resolved in the same
+# order group_vars/all.yml does, so this line agrees with the playbook's own
+# "Config OK — ..." output. --config and --config-repo both set the override.
+config_repo_path() {
+  if   [[ -n "${CONFIG_PATH_OVERRIDE:-}" ]]; then printf '%s' "$CONFIG_PATH_OVERRIDE"
+  elif [[ -n "${NODRAMAS_CONFIG:-}" ]];      then printf '%s' "$NODRAMAS_CONFIG"
+  elif [[ -e "${REPO_DIR}/config" ]];        then printf '%s' "${REPO_DIR}/config"
+  else printf '%s' "${HOME}/nodramas-config"
+  fi
+}
+
 # Everything this repo installs is zsh config. macOS already logs you into zsh;
 # a fresh Ubuntu logs you into bash, and none of it would ever load. Changing
 # someone's login shell is not a thing to do behind their back, so say it instead.
@@ -303,6 +314,7 @@ ensure_engine() {
 parse_args() {
   PLAYBOOK_ARGS=()
   CONFIG_REPO_URL=""
+  CONFIG_PATH_OVERRIDE=""
   local config_path_given=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -312,7 +324,8 @@ parse_args() {
         # run_playbook cds to the repo root first, and a relative path would
         # then resolve against the wrong directory.
         [[ -d "$2" ]] || die "--config ${2}: no such directory. To build one: make scaffold DIR=${2}"
-        PLAYBOOK_ARGS+=(-e "config_root=$(cd -- "$2" && pwd)")
+        CONFIG_PATH_OVERRIDE="$(cd -- "$2" && pwd)"
+        PLAYBOOK_ARGS+=(-e "config_root=${CONFIG_PATH_OVERRIDE}")
         config_path_given=1
         shift 2
         ;;
@@ -367,12 +380,18 @@ main() {
   if [[ -n "${CONFIG_REPO_URL:-}" ]]; then
     step "Config repo"
     clone_repo "$CONFIG_REPO_URL" "${NODRAMAS_CONFIG:-${HOME}/nodramas-config}"
+    CONFIG_PATH_OVERRIDE="$CLONED_PATH"
     PLAYBOOK_ARGS+=(-e "config_root=${CLONED_PATH}")
   fi
 
   run_playbook ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
 
   step "Done"
+  # Where the config was read from — the piped one-command install scrolls the
+  # playbook's own "Config OK — ..." line off the screen, so echo it once more at
+  # the bottom, which is what a curl user actually reads. Resolved the same order
+  # group_vars/all.yml does, so the two lines agree.
+  info "Config repo: $(config_repo_path)"
   report_login_shell
   info "Open a new shell, or: exec zsh"
 }

@@ -274,7 +274,7 @@
 - name: Report what is about to be applied
   ansible.builtin.debug:
     msg: >-
-      Config OK — {{ config_root }}:
+      Config OK — {{ config_root }} (resolved via {{ config_root_source }}):
       {{ preflight_entries | length }} managed paths,
       {{ homebrew.formulae | default([]) | length }} formulae,
       {{ homebrew.casks | default([]) | length }} casks.
