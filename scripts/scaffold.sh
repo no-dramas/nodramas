@@ -255,7 +255,7 @@ homebrew:
   formulae:
 HEADER
   if command -v brew > /dev/null 2>&1; then
-    brew leaves 2> /dev/null | sed 's/^/    - /'
+    { brew leaves 2> /dev/null || true; } | sed 's/^/    - /'
   else
     printf '    # brew was not on PATH when this was generated — add formulae here.\n'
     printf '    - zsh\n'
