@@ -34,6 +34,7 @@ type screen int
 
 const (
 	choose screen = iota // what to back up
+	adding               // something it didn't find
 	place                // where to keep it
 	pick                 // which backup to restore
 	password
@@ -63,6 +64,10 @@ type Model struct {
 	result  secrets.Result
 	count   int
 	listErr error
+
+	path  string // being typed on the adding screen
+	repo  secrets.Repo
+	saved string // what came of saving the list to git
 }
 
 func New(c Config) *Model {
@@ -84,7 +89,12 @@ type tick time.Time
 type backedUp struct {
 	result  secrets.Result
 	listErr error
+	repo    secrets.Repo
 	err     error
+}
+type listSaved struct {
+	committed, pushed bool
+	err               error
 }
 type opened struct {
 	o   *secrets.Opened
@@ -117,6 +127,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.typing() {
 			m.typed += strings.TrimRight(msg.Content, "\r\n")
 		}
+		if m.screen == adding {
+			m.path += strings.TrimRight(msg.Content, "\r\n")
+		}
 	case tea.KeyPressMsg:
 		return m, m.key(msg.String(), msg.Key().Text)
 	case backedUp:
@@ -125,7 +138,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.screen, m.problem = place, msg.err.Error()
 			return m, nil
 		}
-		m.screen, m.result, m.listErr = done, msg.result, msg.listErr
+		m.screen, m.result, m.listErr, m.repo = done, msg.result, msg.listErr, msg.repo
+	case listSaved:
+		m.screen = done
+		m.listSaved(msg)
 	case opened:
 		m.forget()
 		if msg.err != nil {
@@ -168,6 +184,10 @@ func (m *Model) key(k, text string) tea.Cmd {
 	if m.typing() {
 		return m.passwordKey(k, text)
 	}
+	if m.screen == adding {
+		m.addKey(k, text)
+		return nil
+	}
 	if m.screen == working {
 		return nil // stopping half way through a write helps nobody
 	}
@@ -190,6 +210,8 @@ func (m *Model) key(k, text string) tea.Cmd {
 			if rows > 0 {
 				m.items[m.cursor].On = !m.items[m.cursor].On
 			}
+		case "a":
+			m.path, m.problem, m.screen = "", "", adding
 		case "enter":
 			if len(m.chosen()) == 0 {
 				m.problem = "Choose at least one thing to back up."
@@ -232,11 +254,69 @@ func (m *Model) key(k, text string) tea.Cmd {
 		if k == "o" && m.result.File != "" {
 			m.Reveal(m.result.File)
 		}
+		if k == "c" && m.canSave() {
+			m.screen, m.task, m.problem, m.saved = working, "Saving the list to your config repo", "", ""
+			return func() tea.Msg {
+				c, p, err := secrets.SaveList(m.ListFile)
+				return listSaved{c, p, err}
+			}
+		}
 		if k == "enter" {
 			return tea.Quit
 		}
 	}
 	return nil
+}
+
+// canSave says whether there is a list to commit and a branch to put it on.
+func (m *Model) canSave() bool {
+	return m.result.File != "" && m.listErr == nil && m.repo.Unsaved && m.repo.Branch != ""
+}
+
+func (m *Model) listSaved(r listSaved) {
+	byHand := "git -C " + m.short(filepath.Dir(m.ListFile))
+	switch {
+	case r.err != nil && r.committed:
+		m.problem = "The list is committed, but pushing it failed:\n" + r.err.Error() + "\nTry again, or run: " + byHand + " push"
+	case r.err != nil:
+		m.problem = "The list couldn't be committed:\n" + r.err.Error()
+	default:
+		m.repo.Unsaved = false
+		m.saved = "The list is committed and pushed."
+		if !r.pushed {
+			m.saved = "The list is committed. That repo is only on this machine. To keep it in a private GitHub repo:\ncd " +
+				m.short(filepath.Dir(m.ListFile)) + " && gh repo create --private --source . --push"
+		}
+	}
+}
+
+func (m *Model) addKey(k, text string) {
+	switch k {
+	case "esc":
+		m.screen, m.problem = choose, ""
+	case "backspace":
+		_, n := utf8.DecodeLastRuneInString(m.path)
+		m.path = m.path[:len(m.path)-n]
+	case "ctrl+u":
+		m.path = ""
+	case "enter":
+		p, err := secrets.Path(m.Home, m.path)
+		if err != nil {
+			m.problem = "That can't be added: " + err.Error() + "."
+			return
+		}
+		m.screen, m.problem = choose, ""
+		for i := range m.items {
+			if m.items[i].Path == p {
+				m.items[i].On, m.cursor = true, i
+				return
+			}
+		}
+		m.items = append(m.items, secrets.Item{Path: p, On: true})
+		m.cursor = len(m.items) - 1
+	default:
+		m.path += text
+	}
 }
 
 func (m *Model) writes() bool {
@@ -297,7 +377,11 @@ func (m *Model) passwordKey(k, text string) tea.Cmd {
 			if err == nil && m.ListFile != "" && m.listChanged() {
 				listErr = secrets.WriteList(m.ListFile, paths)
 			}
-			return backedUp{r, listErr, err}
+			var repo secrets.Repo
+			if err == nil && m.ListFile != "" {
+				repo = secrets.LookRepo(m.ListFile)
+			}
+			return backedUp{r, listErr, repo, err}
 		}
 	}
 	m.typed += text
@@ -406,27 +490,35 @@ func (m *Model) page(w, h int) (string, [][2]string) {
 	case choose:
 		var lines []string
 		for _, i := range m.items {
-			box, note := "[ ]", ""
+			box, note, tag := "[ ]", "", ""
+			if i.What != "" {
+				note = "  " + i.What
+			}
 			if i.On {
 				box = good.Render("[✓]")
 			}
 			switch {
 			case i.Missing:
 				note = "  not on this machine"
-			case !i.Listed && len(m.List) > 0:
-				note = "  not in your list"
+			case i.SignIn:
+				note += " sign-in, or just sign in again"
 			}
-			lines = append(lines, box+" ~/"+i.Path+dim.Render(note))
+			if !i.Listed && len(m.List) > 0 {
+				tag = accent.Render("  not in your list")
+			}
+			lines = append(lines, box+" ~/"+i.Path+dim.Render(note)+tag)
 		}
 		top := m.Status.Line() + "\n\nWhat should be in the backup?"
 		if len(lines) == 0 {
 			top += "\n\nI found nothing in the usual places."
 		}
-		bottom := ""
-		if m.ListFile != "" {
-			bottom = "\n\n" + dim.Render(wrap("To add something else, put its path in "+m.short(m.ListFile)+" and run this again."))
-		}
-		return list(top, lines, bottom), [][2]string{move, {"space", "tick"}, {"return", "next"}, quit}
+		return list(top, lines, ""), [][2]string{move, {"space", "tick"}, {"a", "add another"}, {"return", "next"}, quit}
+
+	case adding:
+		line := []rune(m.path)
+		return wrap("Which file or folder?") + "\n\n" + accent.Render("› ") + string(line[max(0, len(line)-w+4):]) + "█" + "\n\n" +
+				dim.Render(wrap("Type its path, like ~/.config/tool/token, or drag it here from Finder.")) + problem,
+			[][2]string{{"return", "add"}, {"esc", "back"}, {"ctrl+c", "quit"}}
 
 	case place:
 		var lines []string
@@ -520,16 +612,49 @@ func (m *Model) page(w, h int) (string, [][2]string) {
 	if r.Kept != "" {
 		text += "\nThe one before it is now " + filepath.Base(r.Kept) + ".\n"
 	}
-	for _, s := range r.Skipped {
+	for i, s := range r.Skipped {
+		if i == 3 {
+			text += fmt.Sprintf("Left out: %d more\n", len(r.Skipped)-i)
+			break
+		}
 		text += "Left out: ~/" + s + "\n"
 	}
+	keys := [][2]string{{"o", "show the file"}, {"return", "close"}}
+	what := "commit"
+	if m.repo.Remote != "" {
+		what = "commit and push"
+	}
+	if m.canSave() {
+		keys = append([][2]string{{"c", what + " the list"}}, keys...)
+	}
+	about := "The list of what is in it is " + m.short(m.ListFile) + ". It has the locations only, never the contents."
 	switch {
 	case m.listErr != nil:
 		text += "\n" + bad.Render("Your choices couldn't be saved: "+m.listErr.Error()) + "\n"
-	case m.ListFile != "" && m.listChanged():
-		text += "\nYour choices are saved in " + m.short(m.ListFile) + ". Commit it.\n"
+	case m.problem != "":
+		text += problem[1:] + "\n"
+	case m.saved != "":
+		text += "\n" + good.Render("✓ ") + m.saved + "\n"
+	case m.canSave():
+		where := ""
+		if m.repo.Remote != "" {
+			where = " to " + m.repo.Remote + "/" + m.repo.Branch
+		}
+		text += "\n" + about + " Press c to " + what + " it" + where + "."
+		if n := m.repo.Others; n > 0 && m.repo.Remote != "" {
+			commits := "1 earlier commit"
+			if n > 1 {
+				commits = fmt.Sprintf("%d earlier commits", n)
+			}
+			text += " That also pushes " + commits + "."
+		}
+		text += "\n"
+	case m.ListFile != "" && m.listChanged() && !m.repo.Git:
+		text += "\n" + about + " That folder isn't a git repo yet: run git init in it to keep its history.\n"
+	case m.repo.Unsaved:
+		text += "\n" + about + " That repo isn't on a branch, so commit it yourself.\n"
 	}
-	return wrap(text), [][2]string{{"o", "show the file"}, {"return", "close"}}
+	return wrap(text), keys
 }
 
 func files(n int) string {

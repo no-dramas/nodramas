@@ -1,7 +1,16 @@
 # nodramas
 
-Ansible-driven machine setup for macOS and Linux. It installs Homebrew and your
-tools, then **copies** your config into `$HOME`.
+Machine setup for macOS and Linux. It installs Homebrew and your tools, then
+**copies** your config into `$HOME`. On a Mac a guided installer takes you through
+the rest: Xcode, sign-ins, permissions.
+
+| You want to | Do this |
+| --- | --- |
+| set up a new Mac | [the one-line install](#quickstart), and [`secrets restore`](#on-a-new-mac) before it if you have a backup |
+| put your config on this machine again | `make install` |
+| save what you changed on this machine | tell Claude ["update my nodramas config"](#let-claude-do-it), or `make pull` |
+| back up SSH keys and tokens | [`make secrets`](#secrets) |
+| start from nothing | [`make scaffold`](#quickstart) |
 
 It ships none of that config itself. This repo is the engine — bootstrap,
 playbook, roles, tests — and it is generic. Your dotfiles live in a second repo,
@@ -20,7 +29,7 @@ flowchart LR
     end
 
     subgraph config["your config repo — private, pure data"]
-        C1["config.yml — the manifest<br/>packages.yml<br/>dotfiles/<br/>agents/"]
+        C1["config.yml — the manifest<br/>packages.yml<br/>dotfiles/<br/>agents/<br/>steps.yml, secrets.txt"]
     end
 
     HOME["$HOME<br/>~/.zshrc, ~/.config/…<br/>~/.agents, ~/.claude"]
@@ -180,19 +189,35 @@ storage.
 
 ```bash
 make secrets           # choose what goes in, choose a password, and it's made
-make secrets-status    # has anything changed since the last one?
+make secrets-status    # has anything changed since, or is something not in it?
 ```
 
 It opens the new file again to check it before it says it's done, and keeps the
 backup before it as `secrets.previous.enc`. It offers the Google Drive, iCloud Drive,
 Dropbox and OneDrive folders it finds. Without one of those, upload the file
-yourself. What goes in is listed in `secrets.txt` in your config repo: one path a
-line, relative to your home folder, and never any contents.
+yourself.
+
+### What goes in
+
+It looks in about 50 places where tools keep keys and tokens, such as `~/.ssh`,
+`~/.aws`, `~/.npmrc` and `~/.pgpass`, and offers the ones on your machine. Press `a`
+to add any other file or folder. A file that can hold plain settings is offered only
+if there is a token in it.
+
+What you choose is kept in `secrets.txt` in your config repo: one path a line,
+relative to your home folder, and **never any contents**. After the backup it offers
+to commit that file and push it, and leaves your other changes alone.
+
+Sign-ins, like Fly's or Expo's, are offered but not ticked, because signing in again
+does the same. On a Mac some tools, `gh` and Docker among them, keep theirs in the
+Keychain. No file holds those, so they can't be in the backup.
 
 **Nobody can open the file without the password, and it can't be reset.** Keep the
 password somewhere that isn't in the backup and isn't only on that machine.
 
-**On a new Mac**, download `secrets.enc`, then run this before the install:
+### On a new Mac
+
+Download `secrets.enc`, then run this before the install:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/install.sh \
@@ -235,6 +260,7 @@ packages.yml   what Homebrew installs
 dotfiles/      lands in ~ and ~/.config
 agents/        lands in ~/.agents and ~/.claude
 steps.yml      optional: what the guided install does after all that
+secrets.txt    optional: where your secrets are, for `make secrets` (paths only)
 next-steps.md  optional: printed when an install without screens succeeds
 ```
 
@@ -291,6 +317,10 @@ make install        # run it: guided on a Mac, plain on Linux
 make install-plain  # run it without the screens
 make demo           # look at the guided install's screens (needs go)
 make pull           # copy the machine's live config back into your config repo
+make compare        # what does this machine have that your config repo doesn't?
+make secrets        # make an encrypted backup of your keys and tokens
+make secrets-restore   # put them back
+make secrets-status    # is the last backup out of date?
 make lint           # static checks on the engine
 make lint-config CONFIG=~/nodramas-config   # static checks on a config repo
 make test           # integration suite in a Linux container (needs docker)
@@ -330,7 +360,7 @@ straight through.
 | `homebrew` | install Homebrew if it isn't there |
 | `packages` | install `packages.yml` |
 | `dotfiles` | copy `dotfiles/` into place |
-| `agents` | copy `agents/` into place, and make the two `$HOME` symlinks |
+| `agents` | copy `agents/` into place, link Claude to it, and install the `nodramas-config` skill |
 
 Preflight goes first because a run that half-overwrites `$HOME` before noticing
 your config is wrong is the failure worth preventing. It checks the repo is
@@ -386,8 +416,8 @@ run from anywhere else found no roles at all.
 
 ## Contributing
 
-The engine must keep shipping zero bytes that land in `$HOME`. `tests/lint.sh`
-enforces it: no `dotfiles/` or `agents/` at the root, no config paths hardcoded in
+The engine must keep shipping zero bytes that land in `$HOME`, except the one Claude
+skill in `skills/`. `tests/lint.sh` enforces it: no `dotfiles/` or `agents/` at the root, no config paths hardcoded in
 the engine's runtime, `/config` gitignored and untracked.
 
 If you add a rule to the suite, add something to `tests/fixtures/config/` that

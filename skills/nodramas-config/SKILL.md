@@ -80,7 +80,8 @@ setting's name, not its value, and keep that line out. If the rest of the file i
 worth saving, have the config read the value from an environment variable.
 
 Secrets have their own encrypted backup, outside the repo. Run
-`make -C ~/nodramas secrets-status` and pass on what it says. To make a new backup
+`make -C ~/nodramas secrets-status` and pass on what it says, including any files it
+lists that aren't in the backup. To make a new backup
 the user runs `make -C ~/nodramas secrets` in their own terminal, because it asks
 for a password. Never ask for that password, type it, or run that command yourself.
 

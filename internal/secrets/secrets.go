@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -24,14 +25,10 @@ const (
 	MinPassword = 12
 )
 
-// usual is where secrets tend to be. They are only suggested.
-var usual = []string{
-	".ssh", ".gnupg", ".zsh_keys", ".zshrc.local", ".netrc", ".npmrc", ".pypirc",
-	".aws/credentials", ".aws/config", ".kube/config", ".config/op", ".config/sops",
-}
-
 type Item struct {
 	Path    string // relative to the home folder
+	What    string // for the places we know
+	SignIn  bool   // signing in again replaces it
 	Listed  bool   // in secrets.txt, not only a suggestion
 	Missing bool
 	On      bool
@@ -54,13 +51,42 @@ func ReadList(file string) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		p := path.Clean(strings.TrimPrefix(line, "~/"))
-		if !filepath.IsLocal(p) || p == "." || strings.HasPrefix(p, "~") {
+		p, ok := inHome(line)
+		if !ok {
 			return nil, fmt.Errorf("%s, line %d: %q has to be a path inside your home folder, like .ssh", file, n, line)
 		}
 		out = append(out, p)
 	}
 	return out, in.Err()
+}
+
+func inHome(s string) (string, bool) {
+	p := path.Clean(strings.TrimPrefix(s, "~/"))
+	return p, filepath.IsLocal(p) && p != "." && !strings.HasPrefix(p, "~") && !strings.HasPrefix(p, "#")
+}
+
+var escaped = regexp.MustCompile(`\\(.)`)
+
+// Path reads what a person typed, or dropped on the window from Finder, as
+// something the list can hold.
+func Path(home, typed string) (string, error) {
+	s := strings.TrimSpace(typed)
+	if len(s) > 1 && (s[0] == '\'' || s[0] == '"') && s[len(s)-1] == s[0] {
+		s = s[1 : len(s)-1]
+	} else {
+		s = escaped.ReplaceAllString(s, "$1")
+	}
+	if rel, err := filepath.Rel(home, s); err == nil && filepath.IsAbs(s) {
+		s = rel
+	}
+	p, ok := inHome(s)
+	if s == "" || !ok || strings.ContainsAny(p, "\n\r") {
+		return "", errors.New("it has to be a file or folder inside your home folder, like ~/.ssh")
+	}
+	if _, err := os.Stat(filepath.Join(home, p)); err != nil {
+		return "", fmt.Errorf("there is no ~/%s", p)
+	}
+	return p, nil
 }
 
 const listHeader = `# What "nodramas secrets" puts in the encrypted backup: one file or folder a line,
@@ -103,23 +129,38 @@ func WriteList(file string, paths []string) error {
 // Items is the list, then the usual places that aren't in it. The suggestions are
 // ticked only when there is no list yet.
 func Items(home string, list []string) []Item {
-	have := func(p string) bool { _, err := os.Lstat(filepath.Join(home, p)); return err == nil }
+	about := map[string]known{}
+	for _, k := range usual {
+		about[k.path] = k
+	}
 	var out []Item
 	for _, p := range list {
-		out = append(out, Item{Path: p, Listed: true, Missing: !have(p), On: true})
+		_, err := os.Lstat(filepath.Join(home, p))
+		out = append(out, Item{Path: p, What: about[p].what, SignIn: about[p].signIn, Listed: true, Missing: err != nil, On: true})
 	}
 next:
-	for _, p := range usual {
+	for _, k := range usual {
 		for _, l := range list {
-			if p == l || strings.HasPrefix(p, l+"/") || strings.HasPrefix(l, p+"/") {
+			if k.path == l || strings.HasPrefix(k.path, l+"/") || strings.HasPrefix(l, k.path+"/") {
 				continue next
 			}
 		}
-		if have(p) {
-			out = append(out, Item{Path: p, On: len(list) == 0})
+		if k.here(home) {
+			out = append(out, Item{Path: k.path, What: k.what, SignIn: k.signIn, On: len(list) == 0 && !k.signIn})
 		}
 	}
 	return out
+}
+
+// Unlisted is what a backup of the list would leave out, and signing in again
+// wouldn't bring back.
+func Unlisted(home string, list []string) (out []Item) {
+	for _, i := range Items(home, list) {
+		if !i.Listed && !i.SignIn {
+			out = append(out, i)
+		}
+	}
+	return
 }
 
 // Place is a folder to keep the backup in.
