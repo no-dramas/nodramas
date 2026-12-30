@@ -21,6 +21,11 @@ homebrew:
     - git
     - neovim
 
+  # Formulae that only exist for macOS. Skipped on Linux, where one of these would
+  # fail the install of everything above.
+  macos_formulae:
+    - blueutil
+
   # macOS only — Linuxbrew has no cask support, and the packages role skips these
   # on Linux. Empty here: a cask would only ever be installed on half the
   # platforms the suite runs on.

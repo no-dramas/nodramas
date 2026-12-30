@@ -222,7 +222,7 @@ root = pathlib.Path(sys.argv[1])
 spec = yaml.safe_load((root / 'packages.yml').read_text()) or {}
 pkgs = spec.get('homebrew') or {}
 # Formulae may be tap-qualified (modem-dev/tap/hunk); compare on the bare name.
-installed = ({f.split('/')[-1] for f in (pkgs.get('formulae') or [])}
+installed = ({f.split('/')[-1] for f in (pkgs.get('formulae') or []) + (pkgs.get('macos_formulae') or [])}
              | set(pkgs.get('casks') or []))
 
 missing = []
@@ -275,7 +275,7 @@ import pathlib, sys, yaml
 
 root = pathlib.Path(sys.argv[1])
 pkgs = (yaml.safe_load((root / 'packages.yml').read_text()) or {}).get('homebrew') or {}
-for key in ('formulae', 'casks'):
+for key in ('formulae', 'macos_formulae', 'casks'):
     for name in pkgs.get(key) or []:
         if '/' in name:
             print(f'homebrew.{key}: {name}')

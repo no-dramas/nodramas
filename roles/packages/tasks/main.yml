@@ -1,9 +1,10 @@
 ---
 # The module takes the whole list in one call, which is a single `brew`
-# invocation instead of one per formula.
+# invocation instead of one per formula. macos_formulae is apart because one
+# formula that doesn't support Linux would fail that whole call there.
 - name: Install Homebrew formulae
   community.general.homebrew:
-    name: "{{ homebrew.formulae }}"
+    name: "{{ homebrew.formulae + ((homebrew.macos_formulae | default([], true)) if is_macos else []) }}"
     state: present
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
