@@ -238,6 +238,26 @@ config_repo_path() {
   fi
 }
 
+# What a person still has to do by hand (sign in, allow permissions) is specific
+# to their config, so the words live there: next-steps.md, optional.
+show_next_steps() {
+  local arg file
+  # A dry run installed nothing, so there is nothing to do next.
+  for arg in "$@"; do
+    case "$arg" in --check|-C) return 0 ;; esac
+  done
+  file="$(config_repo_path)/next-steps.md"
+  [[ -f "$file" ]] || return 0
+
+  step "Next steps"
+  # On stdin, not as an argument: under curl | bash stdin is this script, and glow
+  # reads a piped stdin in preference to the file it was given.
+  if command -v glow >/dev/null 2>&1 && glow - < "$file" 2>/dev/null; then
+    return 0
+  fi
+  cat "$file"
+}
+
 # Everything this repo installs is zsh config. macOS already logs you into zsh;
 # a fresh Ubuntu logs you into bash, and none of it would ever load. Changing
 # someone's login shell is not a thing to do behind their back, so say it instead.
@@ -407,6 +427,7 @@ main() {
   info "Config repo: $(config_repo_path)"
   report_login_shell
   info "Open a new shell, or: exec zsh"
+  show_next_steps ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
 }
 
 # Run main unless this file was *sourced* — which is only what the tests do, to

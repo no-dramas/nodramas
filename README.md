@@ -137,7 +137,11 @@ config.yml     the manifest: every src -> dest pair
 packages.yml   what Homebrew installs
 dotfiles/      lands in ~ and ~/.config
 agents/        lands in ~/.agents and ~/.claude
+next-steps.md  optional: printed when an install succeeds
 ```
+
+`next-steps.md` is for what no script can do: signing in, allowing permissions.
+It is shown with `glow` if that is installed, as plain text if not.
 
 `config.yml` needs seven list keys (`[]` if you have none; entries are
 `{src, dest}`, trees also take `prune`), plus `claude_skill_dir`:

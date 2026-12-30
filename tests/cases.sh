@@ -679,6 +679,7 @@ assert_true "--config-repo with no URL says it needs one" \
 # That once tripped `set -u` with "unbound variable" before a single line ran.
 # Feed the script in on stdin with an arg that fails fast in parse_args, and prove
 # the crash is gone and control reached the parser. This is the exact bug report.
+# shellcheck disable=SC2002  # the pipe is what is under test
 piped_out="$(cat "${REPO}/bootstrap.sh" | bash -s -- --config-repo 2>&1 || true)"
 assert_true "piped via stdin, no 'unbound variable' from BASH_SOURCE" \
   "$([[ "$piped_out" != *"unbound variable"* ]] && echo 0 || echo 1)" \
@@ -762,6 +763,31 @@ env PATH="${SUDO_STUB}:${PATH}" "$ASKPASS" 'Password:' > /dev/null 2>&1 || cance
 assert_eq "cancelling the window fails instead of sending an empty password" \
   "1" "$cancel_status"
 rm -rf "$SUDO_STUB"
+
+# next-steps.md is printed after a successful run. glow is a stub that echoes its
+# stdin, and stdin here is a pipe, as under curl | bash: real glow would then read
+# the pipe rather than a file argument, and print the rest of bootstrap.sh.
+NEXT_DIR="$(mktemp -d)"
+mkdir "${NEXT_DIR}/bin" "${NEXT_DIR}/config"
+printf '#!/bin/sh\necho rendered; cat\n' > "${NEXT_DIR}/bin/glow"
+chmod +x "${NEXT_DIR}/bin/glow"
+next_steps() { # playbook args...
+  # shellcheck source=/dev/null disable=SC2030,SC2031
+  echo "not the file" | (
+    export PATH="${NEXT_DIR}/bin:${PATH}" NODRAMAS_CONFIG="${NEXT_DIR}/config"
+    source "${REPO}/bootstrap.sh"
+    show_next_steps "$@"
+  ) 2>&1
+}
+assert_empty "no next-steps.md prints nothing, and is not an error" "$(next_steps || echo failed)"
+echo "sign in to things" > "${NEXT_DIR}/config/next-steps.md"
+assert_eq "next-steps.md is shown through glow" $'rendered\nsign in to things' \
+  "$(next_steps | tail -2)"
+printf '#!/bin/sh\nexit 1\n' > "${NEXT_DIR}/bin/glow"
+assert_eq "it falls back to plain text when glow fails" "sign in to things" \
+  "$(next_steps | tail -1)"
+assert_empty "a dry run has no next steps" "$(next_steps --check --diff)"
+rm -rf "$NEXT_DIR"
 
 rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")" \
   "$(dirname "$ENGSRC")" "$(dirname "$ENGDEST")"
