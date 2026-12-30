@@ -137,7 +137,11 @@ config.yml     the manifest: every src -> dest pair
 packages.yml   what Homebrew installs
 dotfiles/      lands in ~ and ~/.config
 agents/        lands in ~/.agents and ~/.claude
+next-steps.md  optional: printed when an install succeeds
 ```
+
+`next-steps.md` is for what no script can do: signing in, allowing permissions.
+It is shown with `glow` if that is installed, as plain text if not.
 
 `config.yml` needs seven list keys (`[]` if you have none; entries are
 `{src, dest}`, trees also take `prune`), plus `claude_skill_dir`:
@@ -202,6 +206,11 @@ passes straight through:
 ./bootstrap.sh --tags dotfiles
 ./bootstrap.sh --check --diff
 ```
+
+A run may ask for your password twice on a new Mac: in the terminal, before
+Homebrew is installed, and in a window, when a cask (`karabiner-elements`, say)
+installs with a `.pkg`. Over SSH there is no window, so install that cask
+yourself with `brew install --cask <name>` and re-run.
 
 `--config` points at a config repo already on disk; `--config-repo` clones one
 from git first (to `~/nodramas-config`, or `$NODRAMAS_CONFIG`). Pass one or the

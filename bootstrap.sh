@@ -142,6 +142,18 @@ find_brew() {
   return 1
 }
 
+# Homebrew's installer needs sudo, and NONINTERACTIVE makes it use `sudo -n`,
+# which fails rather than ask. On a new machine nothing has asked yet, so the
+# installer aborts. Ask here, while there is still a terminal to ask on.
+ensure_sudo() {
+  # The installer uses SUDO_ASKPASS itself when it is set.
+  [[ -z "${SUDO_ASKPASS:-}" ]] || return 0
+  # Not `sudo -v` first: that can prompt even where NOPASSWD is configured.
+  sudo -n true 2>/dev/null && return 0
+  info "Homebrew needs your password (nothing shows as you type)"
+  sudo -v || die "Homebrew can't be installed without sudo. Run this in a terminal, as a user who can administer this machine."
+}
+
 install_homebrew() {
   step "Homebrew"
 
@@ -150,6 +162,7 @@ install_homebrew() {
     skip "found at ${brew}"
   else
     info "installing from brew.sh"
+    ensure_sudo
     # NONINTERACTIVE stops the installer waiting on a RETURN nobody is there to press.
     NONINTERACTIVE=1 /bin/bash -c \
       "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
@@ -223,6 +236,26 @@ config_repo_path() {
   elif [[ -e "${REPO_DIR}/config" ]];        then printf '%s' "${REPO_DIR}/config"
   else printf '%s' "${HOME}/nodramas-config"
   fi
+}
+
+# What a person still has to do by hand (sign in, allow permissions) is specific
+# to their config, so the words live there: next-steps.md, optional.
+show_next_steps() {
+  local arg file
+  # A dry run installed nothing, so there is nothing to do next.
+  for arg in "$@"; do
+    case "$arg" in --check|-C) return 0 ;; esac
+  done
+  file="$(config_repo_path)/next-steps.md"
+  [[ -f "$file" ]] || return 0
+
+  step "Next steps"
+  # On stdin, not as an argument: under curl | bash stdin is this script, and glow
+  # reads a piped stdin in preference to the file it was given.
+  if command -v glow >/dev/null 2>&1 && glow - < "$file" 2>/dev/null; then
+    return 0
+  fi
+  cat "$file"
 }
 
 # Everything this repo installs is zsh config. macOS already logs you into zsh;
@@ -394,6 +427,7 @@ main() {
   info "Config repo: $(config_repo_path)"
   report_login_shell
   info "Open a new shell, or: exec zsh"
+  show_next_steps ${PLAYBOOK_ARGS[@]+"${PLAYBOOK_ARGS[@]}"}
 }
 
 # Run main unless this file was *sourced* — which is only what the tests do, to

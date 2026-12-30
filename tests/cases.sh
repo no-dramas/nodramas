@@ -679,6 +679,7 @@ assert_true "--config-repo with no URL says it needs one" \
 # That once tripped `set -u` with "unbound variable" before a single line ran.
 # Feed the script in on stdin with an arg that fails fast in parse_args, and prove
 # the crash is gone and control reached the parser. This is the exact bug report.
+# shellcheck disable=SC2002  # the pipe is what is under test
 piped_out="$(cat "${REPO}/bootstrap.sh" | bash -s -- --config-repo 2>&1 || true)"
 assert_true "piped via stdin, no 'unbound variable' from BASH_SOURCE" \
   "$([[ "$piped_out" != *"unbound variable"* ]] && echo 0 || echo 1)" \
@@ -714,6 +715,86 @@ ENGDEST="$(mktemp -d)/enginedest"
 ) > /dev/null 2>&1
 assert_succeeds "ensure_engine clones the engine when no checkout is present" \
   test -f "${ENGDEST}/playbooks/main.yml"
+
+# The installer runs non-interactively, so it aborts on a machine where nobody has
+# typed a password yet. ensure_sudo must ask first, and only when it has to. sudo
+# is a stub: `-n` answers "password needed" or not, and every call is logged.
+SUDO_STUB="$(mktemp -d)"
+cat > "${SUDO_STUB}/sudo" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$SUDO_LOG"
+[ "$1" = "-n" ] && exit "$SUDO_NEEDS_PASSWORD"
+exit 0
+STUB
+chmod +x "${SUDO_STUB}/sudo"
+sudo_calls() { # needs_password(0/1)
+  local log="${SUDO_STUB}/log"
+  : > "$log"
+  # shellcheck source=/dev/null disable=SC2030
+  (
+    export PATH="${SUDO_STUB}:${PATH}" SUDO_LOG="$log" SUDO_NEEDS_PASSWORD="$1"
+    unset SUDO_ASKPASS
+    source "${REPO}/bootstrap.sh"
+    ensure_sudo
+  ) > /dev/null 2>&1
+  tr '\n' ';' < "$log"
+}
+assert_eq "asks for the password before Homebrew's installer needs it" \
+  "-n true;-v;" "$(sudo_calls 1)"
+assert_eq "doesn't ask when sudo needs no password" "-n true;" "$(sudo_calls 0)"
+
+# The same problem inside the playbook, where there is no terminal at all: brew
+# calls sudo for a .pkg cask, and SUDO_ASKPASS is how it asks. The suite installs
+# no casks, so check the helper and its wiring. osascript is a stub: macOS's own
+# would put a window on screen and wait.
+ASKPASS="${REPO}/scripts/sudo-askpass.sh"
+assert_executable "$ASKPASS"
+assert_succeeds "the cask task tells sudo how to ask" \
+  grep -q 'SUDO_ASKPASS: "{{ sudo_askpass }}"' "${REPO}/roles/packages/tasks/main.yml"
+# The stub never reads the AppleScript, so have macOS compile the real one.
+if command -v osacompile > /dev/null 2>&1; then
+  sed -n "/APPLESCRIPT' && exit 0$/,/^APPLESCRIPT$/p" "$ASKPASS" | sed '1d;$d' \
+    > "${SUDO_STUB}/ask.applescript"
+  assert_succeeds "the password window's AppleScript compiles" \
+    osacompile -o "${SUDO_STUB}/ask.scpt" "${SUDO_STUB}/ask.applescript"
+fi
+printf '#!/bin/sh\ncat > /dev/null\necho "a pass  word"\n' > "${SUDO_STUB}/osascript"
+chmod +x "${SUDO_STUB}/osascript"
+# shellcheck disable=SC2031
+assert_eq "the helper hands sudo exactly what was typed" 'a pass  word' \
+  "$(env PATH="${SUDO_STUB}:${PATH}" "$ASKPASS" 'Password:' 2> /dev/null)"
+printf '#!/bin/sh\ncat > /dev/null\nexit 1\n' > "${SUDO_STUB}/osascript"
+cancel_status=0
+# shellcheck disable=SC2031
+env PATH="${SUDO_STUB}:${PATH}" "$ASKPASS" 'Password:' > /dev/null 2>&1 || cancel_status=$?
+assert_eq "cancelling the window fails instead of sending an empty password" \
+  "1" "$cancel_status"
+rm -rf "$SUDO_STUB"
+
+# next-steps.md is printed after a successful run. glow is a stub that echoes its
+# stdin, and stdin here is a pipe, as under curl | bash: real glow would then read
+# the pipe rather than a file argument, and print the rest of bootstrap.sh.
+NEXT_DIR="$(mktemp -d)"
+mkdir "${NEXT_DIR}/bin" "${NEXT_DIR}/config"
+printf '#!/bin/sh\necho rendered; cat\n' > "${NEXT_DIR}/bin/glow"
+chmod +x "${NEXT_DIR}/bin/glow"
+next_steps() { # playbook args...
+  # shellcheck source=/dev/null disable=SC2030,SC2031
+  echo "not the file" | (
+    export PATH="${NEXT_DIR}/bin:${PATH}" NODRAMAS_CONFIG="${NEXT_DIR}/config"
+    source "${REPO}/bootstrap.sh"
+    show_next_steps "$@"
+  ) 2>&1
+}
+assert_empty "no next-steps.md prints nothing, and is not an error" "$(next_steps || echo failed)"
+echo "sign in to things" > "${NEXT_DIR}/config/next-steps.md"
+assert_eq "next-steps.md is shown through glow" $'rendered\nsign in to things' \
+  "$(next_steps | tail -2)"
+printf '#!/bin/sh\nexit 1\n' > "${NEXT_DIR}/bin/glow"
+assert_eq "it falls back to plain text when glow fails" "sign in to things" \
+  "$(next_steps | tail -1)"
+assert_empty "a dry run has no next steps" "$(next_steps --check --diff)"
+rm -rf "$NEXT_DIR"
 
 rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")" \
   "$(dirname "$ENGSRC")" "$(dirname "$ENGDEST")"

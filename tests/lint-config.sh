@@ -222,7 +222,7 @@ root = pathlib.Path(sys.argv[1])
 spec = yaml.safe_load((root / 'packages.yml').read_text()) or {}
 pkgs = spec.get('homebrew') or {}
 # Formulae may be tap-qualified (modem-dev/tap/hunk); compare on the bare name.
-installed = ({f.split('/')[-1] for f in (pkgs.get('formulae') or [])}
+installed = ({f.split('/')[-1] for f in (pkgs.get('formulae') or []) + (pkgs.get('macos_formulae') or [])}
              | set(pkgs.get('casks') or []))
 
 missing = []
@@ -265,6 +265,23 @@ print('\n'.join(missing))
 PY
   }
   assert_empty "every managed config has its tool in packages.yml" "$(py_unlisted)"
+
+  # brew refuses a formula from a tap that isn't tapped yet, and the engine taps
+  # nothing. So user/tap/name works on the machine it was written on and stops
+  # the run on a new one.
+  py_tapped() {
+    "$PY" - "$CONFIG_ROOT" <<'PY'
+import pathlib, sys, yaml
+
+root = pathlib.Path(sys.argv[1])
+pkgs = (yaml.safe_load((root / 'packages.yml').read_text()) or {}).get('homebrew') or {}
+for key in ('formulae', 'macos_formulae', 'casks'):
+    for name in pkgs.get(key) or []:
+        if '/' in name:
+            print(f'homebrew.{key}: {name}')
+PY
+  }
+  assert_empty "no package needs a tap a new machine doesn't have" "$(py_tapped)"
 else
   printf '  %sskip%s no packages.yml — nothing to check against\n' "$_DIM" "$_RESET"
 fi

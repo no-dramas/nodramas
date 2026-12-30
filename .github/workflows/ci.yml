@@ -34,8 +34,9 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck zsh
-          python3 -m pip install --quiet pyyaml ansible-core
-          ansible-galaxy collection install community.general
+          # The full package, not ansible-core: it bundles community.general, as
+          # Homebrew's does, so a Galaxy outage can't fail this job.
+          python3 -m pip install --quiet pyyaml ansible
 
       # The engine's own rules: syntax, and that it still ships no config.
       - run: tests/lint.sh

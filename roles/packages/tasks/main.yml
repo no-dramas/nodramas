@@ -1,9 +1,10 @@
 ---
 # The module takes the whole list in one call, which is a single `brew`
-# invocation instead of one per formula.
+# invocation instead of one per formula. macos_formulae is apart because one
+# formula that doesn't support Linux would fail that whole call there.
 - name: Install Homebrew formulae
   community.general.homebrew:
-    name: "{{ homebrew.formulae }}"
+    name: "{{ homebrew.formulae + ((homebrew.macos_formulae | default([], true)) if is_macos else []) }}"
     state: present
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
@@ -13,8 +14,13 @@
   community.general.homebrew_cask:
     name: "{{ homebrew.casks }}"
     state: present
+    # Take over an app that was installed by hand. Without this, brew stops the
+    # whole run with "there is already an App at ...".
+    install_options: adopt
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
+    # Some casks are a .pkg, which brew installs with sudo.
+    SUDO_ASKPASS: "{{ sudo_askpass }}"
   when:
     - is_macos
     - homebrew.casks | default([]) | length > 0

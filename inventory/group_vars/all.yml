@@ -77,6 +77,10 @@ brew_prefix: >-
     else '/home/linuxbrew/.linuxbrew'
   }}
 
+# How sudo asks for a password when brew needs one: Ansible gives it no terminal.
+# scripts/sudo-askpass.sh says why. One you exported yourself wins.
+sudo_askpass: "{{ lookup('env', 'SUDO_ASKPASS') | default(repo_root ~ '/scripts/sudo-askpass.sh', true) }}"
+
 # Candidates probed when locating an existing install, most likely first.
 brew_prefix_candidates:
   - /opt/homebrew
