@@ -751,6 +751,13 @@ ASKPASS="${REPO}/scripts/sudo-askpass.sh"
 assert_executable "$ASKPASS"
 assert_succeeds "the cask task tells sudo how to ask" \
   grep -q 'SUDO_ASKPASS: "{{ sudo_askpass }}"' "${REPO}/roles/packages/tasks/main.yml"
+# The stub never reads the AppleScript, so have macOS compile the real one.
+if command -v osacompile > /dev/null 2>&1; then
+  sed -n "/APPLESCRIPT' && exit 0$/,/^APPLESCRIPT$/p" "$ASKPASS" | sed '1d;$d' \
+    > "${SUDO_STUB}/ask.applescript"
+  assert_succeeds "the password window's AppleScript compiles" \
+    osacompile -o "${SUDO_STUB}/ask.scpt" "${SUDO_STUB}/ask.applescript"
+fi
 printf '#!/bin/sh\ncat > /dev/null\necho "a pass  word"\n' > "${SUDO_STUB}/osascript"
 chmod +x "${SUDO_STUB}/osascript"
 # shellcheck disable=SC2031
