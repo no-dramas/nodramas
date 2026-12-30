@@ -6,9 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/creack/pty"
 )
 
 func testShell(t *testing.T) *Shell {
@@ -107,7 +111,7 @@ func TestOpenRexPaneAsksRexForASplit(t *testing.T) {
 	sh := testShell(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "args")
-	if err := os.WriteFile(filepath.Join(dir, "rex"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+log+"\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rex"), []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > "+log+"\n[ \"$1\" = split ] && echo '{\"block_ids\":[\"b2\"]}' || true\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("REX_BLOCK", "b1")
@@ -115,12 +119,110 @@ func TestOpenRexPaneAsksRexForASplit(t *testing.T) {
 	if !InRex() {
 		t.Fatal("not in Rex")
 	}
-	if err := OpenRexPane(context.Background(), sh.Out); err != nil {
-		t.Fatal(err)
+	id, err := OpenRexPane(context.Background(), sh.Out)
+	if err != nil || id != "b2" {
+		t.Fatal(id, err)
 	}
 	b, _ := os.ReadFile(log)
 	args := strings.Split(strings.TrimSpace(string(b)), "\n")
 	if args[0] != "split" || !strings.Contains(string(b), "--focus=false") || args[len(args)-3] != "follow" || args[len(args)-2] != sh.Out.Path() {
 		t.Errorf("%q", args)
+	}
+	if err := FocusRexPane(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(log); string(b) != "block\nfocus\nb2\n" {
+		t.Errorf("%q", b)
+	}
+}
+
+// Runs in a terminal of its own for the test below.
+func TestFollowHelper(t *testing.T) {
+	path := os.Getenv("NODRAMAS_FOLLOW")
+	if path == "" {
+		t.Skip("only run by TestTheRexPaneStaysAfterTheInstallerQuits")
+	}
+	pid, _ := strconv.Atoi(os.Getenv("NODRAMAS_FOLLOW_PID"))
+	if err := Follow(path, pid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheRexPaneStaysAfterTheInstallerQuits(t *testing.T) {
+	for name, end := range map[string]func(tty *os.File, out *Output){
+		"return closes it":             func(tty *os.File, _ *Output) { _, _ = tty.WriteString("\r") },
+		"the next install replaces it": func(_ *os.File, out *Output) { ForgetPaneSize(out.Path()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			sh := testShell(t)
+			owner := exec.Command("sleep", "30")
+			if err := owner.Start(); err != nil {
+				t.Fatal(err)
+			}
+			c := exec.Command(os.Args[0], "-test.run=TestFollowHelper$")
+			c.Env = append(os.Environ(), "NODRAMAS_FOLLOW="+sh.Out.Path(), "NODRAMAS_FOLLOW_PID="+strconv.Itoa(owner.Process.Pid))
+			tty, err := pty.StartWithSize(c, &pty.Winsize{Cols: 100, Rows: 30})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tty.Close()
+			var mu sync.Mutex
+			var seen bytes.Buffer
+			go func() {
+				buf := make([]byte, 1024)
+				for {
+					n, err := tty.Read(buf)
+					mu.Lock()
+					seen.Write(buf[:n])
+					mu.Unlock()
+					if err != nil {
+						return
+					}
+				}
+			}()
+			waitFor := func(what string) {
+				t.Helper()
+				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+					mu.Lock()
+					s := seen.String()
+					mu.Unlock()
+					if strings.Contains(s, what) {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("no %q in %q", what, s)
+					}
+				}
+			}
+			for w := 0; w != 100; time.Sleep(20 * time.Millisecond) {
+				w, _, _ = ReadPaneSize(sh.Out.Path())
+			}
+			// Pressed too early: it must not count later.
+			_, _ = tty.WriteString("\r")
+			time.Sleep(200 * time.Millisecond)
+			sh.Out.Say("the last line")
+			_ = owner.Process.Kill()
+			_ = owner.Wait()
+			waitFor("the last line")
+			waitFor("Press return")
+
+			ended := make(chan error, 1)
+			go func() { ended <- c.Wait() }()
+			select {
+			case <-ended:
+				t.Fatal("it closed by itself")
+			case <-time.After(700 * time.Millisecond):
+			}
+			end(tty, sh.Out)
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(3 * time.Second):
+				_ = c.Process.Kill()
+				t.Fatal("it never closed")
+			}
+		})
 	}
 }
