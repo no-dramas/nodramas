@@ -80,9 +80,9 @@ func runSecrets(args []string) error {
 		for _, f := range c.Status.Changed {
 			fmt.Println("  ~/" + f)
 		}
-		if new := secrets.Unlisted(home, c.List); len(new) > 0 {
+		if left := secrets.Unlisted(home, c.List); len(left) > 0 {
 			fmt.Println("\nOn this machine but not in your backup list:")
-			for _, i := range new {
+			for _, i := range left {
 				fmt.Printf("  ~/%s (%s)\n", i.Path, i.What)
 			}
 			fmt.Println("Making a backup offers to add them.")

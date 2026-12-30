@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -28,16 +29,24 @@ func git(dir string, args ...string) (string, error) {
 	c := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	// Nobody can answer a question behind the screens, so a git that has one must
 	// fail: no terminal to ask in, neither for git nor for ssh.
-	c.Env = append(c.Environ(), "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
+	for _, kv := range os.Environ() {
+		// These would point it at another repo than the one in dir.
+		if name, _, _ := strings.Cut(kv, "="); name != "GIT_DIR" && name != "GIT_WORK_TREE" && name != "GIT_INDEX_FILE" {
+			c.Env = append(c.Env, kv)
+		}
+	}
+	c.Env = append(c.Env, "GIT_TERMINAL_PROMPT=0", "LC_ALL=C")
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	c.WaitDelay = time.Second
-	out, err := c.CombinedOutput()
+	var said strings.Builder
+	c.Stderr = &said
+	out, err := c.Output()
 	text := strings.TrimSpace(string(out))
 	if ctx.Err() != nil {
 		return text, errors.New("git took more than a minute")
 	}
 	if err != nil {
-		return text, gitError(text, err)
+		return text, gitError(text+"\n"+said.String(), err)
 	}
 	return text, nil
 }
@@ -68,6 +77,11 @@ func LookRepo(listFile string) Repo {
 	if _, err := exec.LookPath("git"); err != nil || !inGit(dir) {
 		return r
 	}
+	// Only a repo of its own. One further up, a home folder in git say, is not the
+	// config repo, and nobody asked for a commit there.
+	if inside, err := git(dir, "rev-parse", "--show-prefix"); err != nil || inside != "" {
+		return r
+	}
 	changed, err := git(dir, "status", "--porcelain", "--", name)
 	if err != nil {
 		return r
@@ -77,22 +91,44 @@ func LookRepo(listFile string) Repo {
 	if r.Branch == "" {
 		return r // half way through a rebase, say
 	}
-	if remote, err := git(dir, "config", "branch."+r.Branch+".remote"); err == nil && remote != "." {
-		r.Remote = remote
-	} else if _, err := git(dir, "remote", "get-url", "origin"); err == nil {
+	// Where git itself would push it, in git's order.
+	for _, key := range []string{"branch." + r.Branch + ".pushRemote", "remote.pushDefault", "branch." + r.Branch + ".remote"} {
+		if remote, err := git(dir, "config", key); err == nil && remote != "." {
+			r.Remote = remote
+			break
+		}
+	}
+	if r.Remote == "" {
+		if _, err := git(dir, "remote", "get-url", "origin"); err != nil {
+			return r
+		}
 		r.Remote = "origin"
 	}
 	count := func(args ...string) int {
-		out, err := git(dir, append([]string{"rev-list", "--count", "@{upstream}..HEAD"}, args...)...)
+		out, _ := git(dir, append([]string{"rev-list", "--count", "HEAD", "--not", "--remotes=" + r.Remote}, args...)...)
 		n, _ := strconv.Atoi(out)
-		if err != nil {
-			return 0
-		}
 		return n
 	}
 	r.Others = count()
 	r.Unsaved = r.Unsaved || count("--", name) > 0
 	return r
+}
+
+// secretLike is what a token or a key looks like, for somebody who put one in the
+// list by mistake. Pushed, it would have to be replaced.
+var secretLike = regexp.MustCompile(`PRIVATE KEY|=\s*['"]?[^\s'"]{8}|\b(gh[a-z]_|github_pat_|glpat-|sk-|sk_|rk_|xox[a-z]-|npm_|AKIA|AIza|dp\.)[A-Za-z0-9_.-]{12}`)
+
+func checkList(listFile string) error {
+	b, err := os.ReadFile(listFile)
+	if err != nil {
+		return err
+	}
+	for n, line := range strings.Split(string(b), "\n") {
+		if secretLike.MatchString(line) {
+			return fmt.Errorf("line %d of %s looks like a secret, not a path. Take it out first", n+1, ListName)
+		}
+	}
+	return nil
 }
 
 // SaveList commits the list, and nothing else that has changed, then pushes the
@@ -102,6 +138,9 @@ func SaveList(listFile string) (committed, pushed bool, err error) {
 	r := LookRepo(listFile)
 	if !r.Git || r.Branch == "" {
 		return false, false, errors.New("that folder isn't on a git branch")
+	}
+	if err := checkList(listFile); err != nil {
+		return false, false, err
 	}
 	if changed, err := git(dir, "status", "--porcelain", "--", name); err != nil {
 		return false, false, err
@@ -116,11 +155,14 @@ func SaveList(listFile string) (committed, pushed bool, err error) {
 	if r.Remote == "" {
 		return true, false, nil
 	}
-	to := "refs/heads/" + r.Branch
-	if up, err := git(dir, "config", "branch."+r.Branch+".merge"); err == nil {
-		to = up
+	args := []string{"push", "-q", "--no-follow-tags"}
+	if _, err := git(dir, "config", "branch."+r.Branch+".merge"); err != nil {
+		args = append(args, "-u")
 	}
-	if _, err := git(dir, "push", "-q", "--no-follow-tags", "-u", r.Remote, "HEAD:"+to); err != nil {
+	// To the branch of the same name, never the one it follows: a branch made from
+	// origin/main follows main, and its commits don't belong there yet.
+	ref := "refs/heads/" + r.Branch
+	if _, err := git(dir, append(args, r.Remote, ref+":"+ref)...); err != nil {
 		return true, false, err
 	}
 	return true, true, nil

@@ -612,7 +612,11 @@ func (m *Model) page(w, h int) (string, [][2]string) {
 	if r.Kept != "" {
 		text += "\nThe one before it is now " + filepath.Base(r.Kept) + ".\n"
 	}
-	for _, s := range r.Skipped {
+	for i, s := range r.Skipped {
+		if i == 3 {
+			text += fmt.Sprintf("Left out: %d more\n", len(r.Skipped)-i)
+			break
+		}
 		text += "Left out: ~/" + s + "\n"
 	}
 	keys := [][2]string{{"o", "show the file"}, {"return", "close"}}
@@ -638,7 +642,11 @@ func (m *Model) page(w, h int) (string, [][2]string) {
 		}
 		text += "\n" + about + " Press c to " + what + " it" + where + "."
 		if n := m.repo.Others; n > 0 && m.repo.Remote != "" {
-			text += fmt.Sprintf(" That also pushes %d you haven't pushed yet.", n)
+			commits := "1 earlier commit"
+			if n > 1 {
+				commits = fmt.Sprintf("%d earlier commits", n)
+			}
+			text += " That also pushes " + commits + "."
 		}
 		text += "\n"
 	case m.ListFile != "" && m.listChanged() && !m.repo.Git:

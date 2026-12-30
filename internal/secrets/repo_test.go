@@ -158,3 +158,114 @@ func TestPath(t *testing.T) {
 		}
 	}
 }
+
+// A branch made with "git checkout -b mine origin/main" follows main. Pushing it
+// must not put it on main.
+func TestSaveListNeverPushesToAnotherBranch(t *testing.T) {
+	dir, remote, list := repo(t)
+	before := run(t, remote, "rev-parse", "main")
+	run(t, dir, "checkout", "-q", "-b", "mine", "origin/main")
+	run(t, dir, "commit", "-q", "--allow-empty", "-m", "half done")
+	_ = WriteList(list, []string{".ssh"})
+	if r := LookRepo(list); r.Branch != "mine" || r.Others != 1 {
+		t.Errorf("%+v", r)
+	}
+	if _, p, err := SaveList(list); !p || err != nil {
+		t.Fatal(p, err)
+	}
+	if run(t, remote, "rev-parse", "main") != before {
+		t.Error("main moved")
+	}
+	if up := run(t, dir, "rev-parse", "--abbrev-ref", "@{upstream}"); up != "origin/main" {
+		t.Errorf("it follows %s now", up)
+	}
+	if r := LookRepo(list); r.Unsaved || r.Others != 0 {
+		t.Errorf("after: %+v", r)
+	}
+}
+
+func TestSaveListPushesWhereTheRepoSays(t *testing.T) {
+	dir, remote, list := repo(t)
+	fork := t.TempDir()
+	run(t, fork, "init", "-q", "--bare")
+	run(t, dir, "remote", "add", "fork", fork)
+	run(t, dir, "config", "remote.pushDefault", "fork")
+	before := run(t, remote, "rev-parse", "main")
+	_ = WriteList(list, []string{".ssh"})
+	if r := LookRepo(list); r.Remote != "fork" || r.Others != 1 {
+		t.Errorf("%+v", r)
+	}
+	if _, p, err := SaveList(list); !p || err != nil {
+		t.Fatal(p, err)
+	}
+	if run(t, remote, "rev-parse", "main") != before || run(t, fork, "rev-parse", "main") != run(t, dir, "rev-parse", "HEAD") {
+		t.Error("went to the wrong one")
+	}
+}
+
+func TestABranchThatWasNeverPushedSaysWhatGoesAlong(t *testing.T) {
+	dir, _, list := repo(t)
+	run(t, dir, "checkout", "-q", "-b", "new", "--no-track")
+	run(t, dir, "commit", "-q", "--allow-empty", "-m", "one")
+	if r := LookRepo(list); r.Others != 1 {
+		t.Errorf("%+v", r)
+	}
+}
+
+// A config folder that isn't a repo, inside one that is.
+func TestTheRepoAroundTheFolderIsNotOurs(t *testing.T) {
+	dir, _, _ := repo(t)
+	write(t, dir, "config/config.yml", "a: 1\n", 0o644)
+	list := filepath.Join(dir, "config", ListName)
+	_ = WriteList(list, []string{".ssh"})
+	if r := LookRepo(list); r.Git {
+		t.Errorf("%+v", r)
+	}
+	if c, _, err := SaveList(list); c || err == nil {
+		t.Error("committed to it")
+	}
+}
+
+func TestASecretInTheListIsNotCommitted(t *testing.T) {
+	dir, _, list := repo(t)
+	for _, bad := range []string{
+		"GITHUB_PAT=abcdefghijklmnop", "# ghp_abcdefghijklmnopqrstuvwxyz0123456789", "export TOKEN='abcdefghijklmnop'",
+		"-----BEGIN OPENSSH PRIVATE KEY-----", "sk-ant-api03-abcdefghijklmnopqrstuv",
+	} {
+		_ = os.WriteFile(list, []byte(".ssh\n"+bad+"\n"), 0o644)
+		c, _, err := SaveList(list)
+		if c || err == nil {
+			t.Fatalf("%q was committed", bad)
+		}
+		if strings.Contains(err.Error(), bad) || !strings.Contains(err.Error(), "line 2") {
+			t.Error(err)
+		}
+	}
+	if got := run(t, dir, "rev-list", "--count", "HEAD"); got != "1" {
+		t.Errorf("%s commits", got)
+	}
+	var all []string
+	for _, k := range usual {
+		all = append(all, k.path)
+	}
+	_ = os.Remove(list)
+	_ = WriteList(list, all)
+	if _, p, err := SaveList(list); !p || err != nil {
+		t.Error("a real list was refused:", err)
+	}
+}
+
+func TestGitVariablesFromOutsideAreIgnored(t *testing.T) {
+	dir, _, list := repo(t)
+	other := t.TempDir()
+	run(t, other, "init", "-q")
+	_ = WriteList(list, []string{".ssh"})
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	_, p, err := SaveList(list)
+	os.Unsetenv("GIT_DIR")
+	os.Unsetenv("GIT_WORK_TREE")
+	if !p || err != nil || run(t, dir, "show", "--format=", "--name-only") != ListName {
+		t.Error(p, err)
+	}
+}
