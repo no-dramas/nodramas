@@ -213,6 +213,12 @@ passed on macOS and only fell over in the container:
   inventory and roles_path are relative — so `~/nodramas/bootstrap.sh` run from
   anywhere but the repo root died with "the role 'backup' was not found".
 
+**Nor does a green CI run mean it works on a new Mac.** Neither CI nor the
+container ever has to type a password, so two prompts nobody could answer went
+unnoticed until a real one: Homebrew's installer under `NONINTERACTIVE`
+(`ensure_sudo` asks first), and brew's own sudo for a `.pkg` cask, which has no
+terminal under Ansible (`scripts/sudo-askpass.sh`).
+
 Add a case to `tests/cases.sh` for every bug you fix. That is why they're there.
 
 Never test shell changes by editing `~/.zshrc` and opening a terminal. Load the

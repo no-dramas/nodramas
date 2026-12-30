@@ -203,6 +203,11 @@ passes straight through:
 ./bootstrap.sh --check --diff
 ```
 
+A run may ask for your password twice on a new Mac: in the terminal, before
+Homebrew is installed, and in a window, when a cask (`karabiner-elements`, say)
+installs with a `.pkg`. Over SSH there is no window, so install that cask
+yourself with `brew install --cask <name>` and re-run.
+
 `--config` points at a config repo already on disk; `--config-repo` clones one
 from git first (to `~/nodramas-config`, or `$NODRAMAS_CONFIG`). Pass one or the
 other, not both. Everything else is an `ansible-playbook` argument and passes

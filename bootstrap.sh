@@ -142,6 +142,18 @@ find_brew() {
   return 1
 }
 
+# Homebrew's installer needs sudo, and NONINTERACTIVE makes it use `sudo -n`,
+# which fails rather than ask. On a new machine nothing has asked yet, so the
+# installer aborts. Ask here, while there is still a terminal to ask on.
+ensure_sudo() {
+  # The installer uses SUDO_ASKPASS itself when it is set.
+  [[ -z "${SUDO_ASKPASS:-}" ]] || return 0
+  # Not `sudo -v` first: that can prompt even where NOPASSWD is configured.
+  sudo -n true 2>/dev/null && return 0
+  info "Homebrew needs your password (nothing shows as you type)"
+  sudo -v || die "Homebrew can't be installed without sudo. Run this in a terminal, as a user who can administer this machine."
+}
+
 install_homebrew() {
   step "Homebrew"
 
@@ -150,6 +162,7 @@ install_homebrew() {
     skip "found at ${brew}"
   else
     info "installing from brew.sh"
+    ensure_sudo
     # NONINTERACTIVE stops the installer waiting on a RETURN nobody is there to press.
     NONINTERACTIVE=1 /bin/bash -c \
       "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"

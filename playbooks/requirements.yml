@@ -96,7 +96,7 @@
 
           packages.yml
           ------------
-            homebrew.formulae   a list of formulae   (tap-qualified is fine)
+            homebrew.formulae   a list of formulae   (plain names: a new machine has no taps)
             homebrew.casks      a list of casks      (macOS only; skipped on Linux)
 
           Every path it names

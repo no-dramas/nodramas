@@ -715,6 +715,54 @@ ENGDEST="$(mktemp -d)/enginedest"
 assert_succeeds "ensure_engine clones the engine when no checkout is present" \
   test -f "${ENGDEST}/playbooks/main.yml"
 
+# The installer runs non-interactively, so it aborts on a machine where nobody has
+# typed a password yet. ensure_sudo must ask first, and only when it has to. sudo
+# is a stub: `-n` answers "password needed" or not, and every call is logged.
+SUDO_STUB="$(mktemp -d)"
+cat > "${SUDO_STUB}/sudo" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$SUDO_LOG"
+[ "$1" = "-n" ] && exit "$SUDO_NEEDS_PASSWORD"
+exit 0
+STUB
+chmod +x "${SUDO_STUB}/sudo"
+sudo_calls() { # needs_password(0/1)
+  local log="${SUDO_STUB}/log"
+  : > "$log"
+  # shellcheck source=/dev/null disable=SC2030
+  (
+    export PATH="${SUDO_STUB}:${PATH}" SUDO_LOG="$log" SUDO_NEEDS_PASSWORD="$1"
+    unset SUDO_ASKPASS
+    source "${REPO}/bootstrap.sh"
+    ensure_sudo
+  ) > /dev/null 2>&1
+  tr '\n' ';' < "$log"
+}
+assert_eq "asks for the password before Homebrew's installer needs it" \
+  "-n true;-v;" "$(sudo_calls 1)"
+assert_eq "doesn't ask when sudo needs no password" "-n true;" "$(sudo_calls 0)"
+
+# The same problem inside the playbook, where there is no terminal at all: brew
+# calls sudo for a .pkg cask, and SUDO_ASKPASS is how it asks. The suite installs
+# no casks, so check the helper and its wiring. osascript is a stub: macOS's own
+# would put a window on screen and wait.
+ASKPASS="${REPO}/scripts/sudo-askpass.sh"
+assert_executable "$ASKPASS"
+assert_succeeds "the cask task tells sudo how to ask" \
+  grep -q 'SUDO_ASKPASS: "{{ sudo_askpass }}"' "${REPO}/roles/packages/tasks/main.yml"
+printf '#!/bin/sh\ncat > /dev/null\necho "a pass  word"\n' > "${SUDO_STUB}/osascript"
+chmod +x "${SUDO_STUB}/osascript"
+# shellcheck disable=SC2031
+assert_eq "the helper hands sudo exactly what was typed" 'a pass  word' \
+  "$(env PATH="${SUDO_STUB}:${PATH}" "$ASKPASS" 'Password:' 2> /dev/null)"
+printf '#!/bin/sh\ncat > /dev/null\nexit 1\n' > "${SUDO_STUB}/osascript"
+cancel_status=0
+# shellcheck disable=SC2031
+env PATH="${SUDO_STUB}:${PATH}" "$ASKPASS" 'Password:' > /dev/null 2>&1 || cancel_status=$?
+assert_eq "cancelling the window fails instead of sending an empty password" \
+  "1" "$cancel_status"
+rm -rf "$SUDO_STUB"
+
 rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIED")" \
   "$(dirname "$ENGSRC")" "$(dirname "$ENGDEST")"
 

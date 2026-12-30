@@ -15,6 +15,8 @@
     state: present
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
+    # Some casks are a .pkg, which brew installs with sudo.
+    SUDO_ASKPASS: "{{ sudo_askpass }}"
   when:
     - is_macos
     - homebrew.casks | default([]) | length > 0
