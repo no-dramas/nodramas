@@ -219,9 +219,13 @@ reach it.
   runs it with the system's own openssl, which is LibreSSL on a Mac.
 - **Nothing unencrypted is written on the way**, and no screen, error or log shows
   a password or what is in a file. File names are fine.
-- **`internal/secrets/known.go` is the list of usual places.** Mark a session that
-  signing in again replaces as `signIn`, and give a file that often holds no secret an
+- **`internal/secrets/known.yml` is the list of usual places.** Mark a session that
+  signing in again replaces as `sign_in`, and give a file that often holds no secret an
   `only` pattern. A tool that uses the macOS Keychain has no file to add.
+- **Nothing on the list is ever in a config repo.** `scripts/secret_paths.py` decides,
+  from `secrets.txt` and `known.yml`. Preflight and `lint-config.sh` refuse a repo
+  that holds one, a pull leaves them out, and a prune leaves them alone: a secret is
+  missing from the repo on purpose. A new way to copy files has to ask it too.
 - **Git gets `secrets.txt` and nothing else**, when the person asks. `SaveList`
   commits that one path, whatever else is staged, and pushes it to the branch of the
   same name, never by force. It refuses a list with something like a token in it.

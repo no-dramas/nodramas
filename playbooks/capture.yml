@@ -82,7 +82,39 @@
            + ((agents_trees + claude_trees) | product([agents_dir])) }}
       loop_control:
         label: "{{ item.0.dest }} -> {{ item.1 }}/{{ item.0.src }}"
-      when: item.0.dest is exists
+      when:
+        - item.0.dest is exists
+        - secrets_in_trees | select('match', (item.0.dest ~ '/') | regex_escape) | list | length == 0
+
+    # copy can't leave a file out, and one that is copied and then deleted would be
+    # in the repo if this stopped half way.
+    - name: Capture directories that have a secret in them, without it
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ repo_root }}/scripts/secret_paths.py", copy,
+               "{{ item.0.dest }}", "{{ item.1 }}/{{ item.0.src }}"]
+        stdin: "{{ secrets_in_trees | to_json }}"
+      loop: >-
+        {{ (dotfiles_trees | product([dotfiles_dir]))
+           + ((agents_trees + claude_trees) | product([agents_dir])) }}
+      loop_control:
+        label: "{{ item.0.dest }} -> {{ item.1 }}/{{ item.0.src }}"
+      changed_when: true
+      when:
+        - item.0.dest is exists
+        - secrets_in_trees | select('match', (item.0.dest ~ '/') | regex_escape) | list | length > 0
+
+    # The steps above go by the paths in config.yml. This looks at what arrived.
+    - name: Make sure no secret came along
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ repo_root }}/scripts/secret_paths.py", lint, "{{ config_root }}"]
+      register: capture_secrets
+      changed_when: false
+      failed_when: capture_secrets.rc != 0 or capture_secrets.stdout | trim | length > 0
+
+    - name: Say what was left out
+      ansible.builtin.debug:
+        msg: "Left out, because it is a secret: {{ secrets_in_trees | join(', ') }}. make secrets backs it up."
+      when: secrets_in_trees | length > 0
 
     - name: Where to look next
       ansible.builtin.debug:

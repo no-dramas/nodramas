@@ -79,6 +79,14 @@ files. If a changed file contains a secret, tell the user the file and the
 setting's name, not its value, and keep that line out. If the rest of the file is
 worth saving, have the config read the value from an environment variable.
 
+Never save a file on the user's secrets list (`secrets.txt` in the config repo, and
+the ones the comparison says it left out), or anything in a folder on it, even if
+they ask to save "everything" and even if it looks harmless. If they want one saved,
+it goes in the encrypted backup. Pull, install and `lint-config` refuse a config repo
+that holds one. If you find one there, tell the user its name, and that the key or
+token has to be replaced if it was ever committed. Don't rewrite git history unless
+they ask.
+
 Secrets have their own encrypted backup, outside the repo. Run
 `make -C ~/nodramas secrets-status` and pass on what it says, including any files it
 lists that aren't in the backup. To make a new backup

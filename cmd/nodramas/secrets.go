@@ -67,6 +67,7 @@ func runSecrets(args []string) error {
 		}
 		if root != "" {
 			c.ListFile = filepath.Join(root, secrets.ListName)
+			c.Managed = secrets.ReadManaged(root, home)
 			if c.List, err = secrets.ReadList(c.ListFile); err != nil {
 				return err
 			}
@@ -79,6 +80,11 @@ func runSecrets(args []string) error {
 		fmt.Println(c.Status.Line())
 		for _, f := range c.Status.Changed {
 			fmt.Println("  ~/" + f)
+		}
+		for _, p := range c.List {
+			if clash := c.Managed.Clash(p); clash != "" {
+				fmt.Printf("\nYour config repo saves ~/%s unencrypted, and it is on your secrets list.\nTake it out of config.yml and the repo.\n", clash)
+			}
 		}
 		if left := secrets.Unlisted(home, c.List); len(left) > 0 {
 			fmt.Println("\nOn this machine but not in your backup list:")

@@ -48,7 +48,7 @@ func ReadList(file string) ([]string, error) {
 	in := bufio.NewScanner(f)
 	for n := 1; in.Scan(); n++ {
 		line := strings.TrimSpace(in.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		if notAPath(line) {
 			continue
 		}
 		p, ok := inHome(line)
@@ -60,9 +60,15 @@ func ReadList(file string) ([]string, error) {
 	return out, in.Err()
 }
 
+// notAPath is a line that lists nothing: empty, a comment, or !path, which tells
+// scripts/secret_paths.py that a usual place holds no secret for this person.
+func notAPath(line string) bool {
+	return line == "" || line[0] == '#' || line[0] == '!'
+}
+
 func inHome(s string) (string, bool) {
 	p := path.Clean(strings.TrimPrefix(s, "~/"))
-	return p, filepath.IsLocal(p) && p != "." && !strings.HasPrefix(p, "~") && !strings.HasPrefix(p, "#")
+	return p, filepath.IsLocal(p) && p != "." && !strings.HasPrefix(p, "~") && !strings.HasPrefix(p, "#") && !strings.HasPrefix(p, "!")
 }
 
 var escaped = regexp.MustCompile(`\\(.)`)
@@ -109,7 +115,7 @@ func WriteList(file string, paths []string) error {
 		for _, line := range strings.Split(strings.TrimRight(string(old), "\n"), "\n") {
 			t := strings.TrimSpace(line)
 			p := path.Clean(strings.TrimPrefix(t, "~/"))
-			if t != "" && !strings.HasPrefix(t, "#") {
+			if !notAPath(t) {
 				if !want[p] {
 					continue
 				}
@@ -131,22 +137,22 @@ func WriteList(file string, paths []string) error {
 func Items(home string, list []string) []Item {
 	about := map[string]known{}
 	for _, k := range usual {
-		about[k.path] = k
+		about[k.Path] = k
 	}
 	var out []Item
 	for _, p := range list {
 		_, err := os.Lstat(filepath.Join(home, p))
-		out = append(out, Item{Path: p, What: about[p].what, SignIn: about[p].signIn, Listed: true, Missing: err != nil, On: true})
+		out = append(out, Item{Path: p, What: about[p].What, SignIn: about[p].SignIn, Listed: true, Missing: err != nil, On: true})
 	}
 next:
 	for _, k := range usual {
 		for _, l := range list {
-			if k.path == l || strings.HasPrefix(k.path, l+"/") || strings.HasPrefix(l, k.path+"/") {
+			if k.Path == l || strings.HasPrefix(k.Path, l+"/") || strings.HasPrefix(l, k.Path+"/") {
 				continue next
 			}
 		}
 		if k.here(home) {
-			out = append(out, Item{Path: k.path, What: k.what, SignIn: k.signIn, On: len(list) == 0 && !k.signIn})
+			out = append(out, Item{Path: k.Path, What: k.What, SignIn: k.SignIn, On: len(list) == 0 && !k.SignIn})
 		}
 	}
 	return out

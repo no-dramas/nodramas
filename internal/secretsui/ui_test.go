@@ -179,6 +179,8 @@ func TestScreensFitTheWindowAndShowNoSecrets(t *testing.T) {
 		o.Different = append(o.Different, strings.Repeat("long/", 10+i))
 		b.items = append(b.items, secrets.Item{Path: strings.Repeat("long/", 10+i), On: true})
 	}
+	_ = os.WriteFile(filepath.Join(h, "config.yml"), []byte("dotfiles_files: [{src: a, dest: '{{ home_dir }}/.ssh/id'}, {src: a, dest: '{{ home_dir }}/.netrc'}]"), 0o600)
+	b.Managed = secrets.ReadManaged(h, h)
 	b.path = strings.Repeat("long/", 40)
 	b.repo = secrets.Repo{Git: true, Unsaved: true, Branch: strings.Repeat("long", 40), Remote: "origin", Others: 3}
 	for _, restore := range []bool{false, true} {

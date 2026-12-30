@@ -246,7 +246,7 @@ func TestASecretInTheListIsNotCommitted(t *testing.T) {
 	}
 	var all []string
 	for _, k := range usual {
-		all = append(all, k.path)
+		all = append(all, k.Path)
 	}
 	_ = os.Remove(list)
 	_ = WriteList(list, all)

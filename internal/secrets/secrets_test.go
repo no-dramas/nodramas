@@ -300,7 +300,7 @@ func TestTheList(t *testing.T) {
 	if l, err := ReadList(f); l != nil || err != nil {
 		t.Error(l, err)
 	}
-	_ = os.WriteFile(f, []byte("# mine\n~/.ssh/\n\n.netrc\n"), 0o644)
+	_ = os.WriteFile(f, []byte("# mine\n~/.ssh/\n!.env\n\n.netrc\n"), 0o644)
 	l, err := ReadList(f)
 	if err != nil || !reflect.DeepEqual(l, []string{".ssh", ".netrc"}) {
 		t.Error(l, err)
@@ -308,7 +308,7 @@ func TestTheList(t *testing.T) {
 	if err := WriteList(f, []string{".ssh", ".gnupg"}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(f); string(b) != "# mine\n~/.ssh/\n\n.gnupg\n" {
+	if b, _ := os.ReadFile(f); string(b) != "# mine\n~/.ssh/\n!.env\n\n.gnupg\n" {
 		t.Errorf("%q", b)
 	}
 	for _, bad := range []string{"/etc/passwd", "../x", "~other/x", "~/"} {

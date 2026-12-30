@@ -68,6 +68,9 @@ git -C "$CONFIG" worktree add -q --detach "$TREE" "$base"
 # up as an edit on every machine.
 tree_git() { git -C "$TREE" -c core.fileMode=false -c core.quotePath=false "$@"; }
 
+# The list in the checkout may be newer than the one in the worktree.
+export NODRAMAS_SECRETS_LIST="${CONFIG}/secrets.txt"
+
 # --- pull, then sort what came back ------------------------------------------
 # From the engine's root, because ansible.cfg is only read from the current one.
 if ! (cd "$ENGINE" && ansible-playbook playbooks/capture.yml -e "config_root=${TREE}") > "${TMP}/pull.log" 2>&1; then
@@ -207,6 +210,9 @@ if [[ "$(uname -s)" == Darwin ]]; then
   done | listed
 fi
 
+# Read as whole lines: ~/.config/op being one says nothing about ~/.config/opencode.
+"$PY" "${ENGINE}/scripts/secret_paths.py" here "$TREE" > "${TMP}/secrets"
+
 heading "In \$HOME, not in config.yml:"
 {
   for path in "$HOME"/.config/* "$HOME"/.zprofile "$HOME"/.zshenv "$HOME"/.zlogin \
@@ -214,6 +220,7 @@ heading "In \$HOME, not in config.yml:"
     "$HOME"/.claude/agents "$HOME"/.claude/commands "$HOME"/.claude/keybindings.json; do
     [[ -e "$path" ]] || continue
     rel="${path#"$HOME"/}"
+    if grep -qxF -e "$rel" "${TMP}/secrets"; then continue; fi
     # config.yml spells ~/.claude as claude_home.
     grep -qF -e "/${rel}\"" -e "/${rel}/" -e "}}/${rel#.claude/}\"" "${TREE}/config.yml" ||
       printf '%s\n' "\$HOME/${rel}"
@@ -225,6 +232,9 @@ heading "In \$HOME, not in config.yml:"
     printf '%s\n' "\$HOME/${path#"$HOME"/}"
   done
 } | listed
+
+heading "Left out, because they are secrets (make secrets backs them up):"
+sed "s|^|\$HOME/|" "${TMP}/secrets" | listed
 
 printf '\nLook at one file:  git -C %s diff -- <file>\n' "$TREE"
 printf 'When done:         git -C %s worktree remove --force %s\n' "$CONFIG" "$TREE"
