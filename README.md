@@ -142,7 +142,8 @@ everything else carries on.
 - **Quitting is safe.** It looks at the machine to see what is done, so run it
   again after a crash or a restart and it picks up from there.
 - **You see the real output.** In [Rex](https://www.superlogical.com/rex) it opens
-  a second terminal beside itself for it. Anywhere else it takes half the screen.
+  a second terminal beside itself for it, which stays open and takes the focus when
+  you quit. Anywhere else it takes half the screen.
 - **GitHub sign-in comes first** when your config still has to be cloned from
   there. A `git@github.com:` URL works without an SSH key.
 

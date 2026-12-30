@@ -55,11 +55,6 @@ fi
 readonly HASH
 hash_file() { "${HASH[@]}" "$@"; }
 
-# PyYAML comes with Ansible, which the suite needs anyway. See tests/lint.sh.
-PY="$(ansible --version 2> /dev/null |
-  sed -n 's/^[[:space:]]*python version = .*(\(\/[^)]*\))[[:space:]]*$/\1/p')"
-readonly PY
-
 # `find -lname` is GNU-only; macOS find has no equivalent. Resolve each link and
 # match on the target instead, which works the same on both.
 links_pointing_at() { # needle
@@ -172,6 +167,15 @@ else
   _fail "bootstrap.sh exits 0 on a machine that has never run it" "$(tail -5 "$LOG")"
 fi
 assert_eq "the first run fails nothing" "0" "$(recap_field failed "$LOG")"
+
+# Only now: a Mac runner has no Ansible until the run above installs it, and
+# PyYAML comes with it. See tests/lint.sh.
+PY="$(ansible --version 2> /dev/null |
+  sed -n 's/^[[:space:]]*python version = .*(\(\/[^)]*\))[[:space:]]*$/\1/p')"
+readonly PY
+assert_true "there is a Python that can read the manifest" \
+  "$([[ -n "$PY" ]] && "$PY" -c 'import yaml' > /dev/null 2>&1 && echo 0 || echo 1)" \
+  "ansible --version named: '${PY}'"
 
 # The agents role installs the harness before its config. The container has no
 # Claude Code, so this exercises the real installer, not the skip path.
