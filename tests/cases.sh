@@ -898,7 +898,99 @@ rm -rf "$CMP_DIR" "$(dirname "$CMP_TREE")" "${HOME}/.config/shell/99-mine.sh"
 playbook > "$LOG" 2>&1
 
 # =============================================================================
-section "18. The fixture survived the suite"
+section "18. A secret never reaches the config repo"
+# =============================================================================
+SEC_DIR="$(mktemp -d)"
+SEC="${SEC_DIR}/config"
+cp -R "$FIXTURE" "$SEC"
+printf '# mine\n~/.config/shell/91-tokens.sh\n.config/shell/private\n.ssh\n' > "${SEC}/secrets.txt"
+sec_run() { # playbook args...
+  (cd "$REPO" && ansible-playbook "$@" -e config_root="$SEC") 2>&1
+}
+sec_lint() { "${REPO}/tests/lint-config.sh" "$SEC" 2>&1; }
+
+# In a folder the repo manages, and prunes: two on the list beside one that isn't.
+mkdir -p "${HOME}/.config/shell/private/deep"
+echo 'export T=hidden' > "${HOME}/.config/shell/91-tokens.sh"
+echo 'hidden' > "${HOME}/.config/shell/private/deep/key"
+echo '# keep me' > "${HOME}/.config/shell/92-mine.sh"
+sec_run playbooks/capture.yml > "$LOG"
+assert_eq "a pull with secrets around works" "0" "$(recap_field failed "$LOG")"
+assert_succeeds "it takes the ordinary new file" test -f "${SEC}/dotfiles/shell/92-mine.sh"
+assert_empty "and leaves out the secrets beside it" "$(grep -rl hidden "$SEC")"
+assert_succeeds "a mode survives that way too" test -x "${SEC}/agents/claude/statusline-command.sh"
+
+rm "${SEC}/dotfiles/shell/92-mine.sh"
+sec_run playbooks/main.yml --tags dotfiles > "$LOG"
+assert_absent "${HOME}/.config/shell/92-mine.sh" "an ordinary file is still pruned"
+assert_succeeds "a secret is not pruned, though the repo doesn't have it" \
+  test -f "${HOME}/.config/shell/91-tokens.sh"
+assert_succeeds "nor is one in a folder on the list" \
+  test -f "${HOME}/.config/shell/private/deep/key"
+
+git -C "$SEC" init -q -b main
+git -C "$SEC" add -A
+git -C "$SEC" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q -m one
+echo '.config/shell/93-late.sh' >> "${SEC}/secrets.txt"
+echo 'hidden' > "${HOME}/.config/shell/93-late.sh"
+mkdir "${SEC_DIR}/bin"
+printf '#!/bin/sh\n' > "${SEC_DIR}/bin/brew"
+chmod +x "${SEC_DIR}/bin/brew"
+# shellcheck disable=SC2031
+SEC_CMP="$(PATH="${SEC_DIR}/bin:${PATH}" "${REPO}/scripts/compare.sh" "$SEC" 2>&1)"
+SEC_TREE="$(printf '%s\n' "$SEC_CMP" | sed -n 's/^Worktree: //p')"
+assert_succeeds "compare works with secrets around" test -f "${SEC_TREE}/config.yml"
+assert_empty "compare copies none of them, even one listed but not committed" \
+  "$(grep -rl hidden "$SEC_TREE")"
+assert_eq "compare says what it left out" "1" \
+  "$(printf '%s\n' "$SEC_CMP" | awk '/^Left out/ { on = 1 } on' | grep -c '93-late.sh')"
+git -C "$SEC" worktree remove --force "$SEC_TREE"
+rm -rf "$(dirname "$SEC_TREE")" "${HOME}"/.config/shell/{private,91-tokens.sh,93-late.sh}
+
+# Saved on purpose, or by hand. Each breaks one thing in a fresh copy.
+sec_break() { # command...
+  rm -rf "$SEC"
+  cp -R "$FIXTURE" "$SEC"
+  (cd "$SEC" && "$@") > /dev/null 2>&1
+}
+assert_refused() { # name path
+  local out
+  out="$(preflight_output "$SEC")"
+  assert_true "a run refuses ${1}" \
+    "$([[ "$out" == *"encrypted secrets backup"* && "$out" == *"$2"* ]] && echo 0 || echo 1)" \
+    "$(grep -A4 'fatal:' <<< "$out" | head -5)"
+  assert_true "the linter refuses ${1}" "$([[ "$(sec_lint)" == *"FAIL nothing on the secrets list"*"$2"* ]] && echo 0 || echo 1)"
+}
+SEC_ENTRY='dotfiles_files:\n  - src: "%s"\n    dest: "{{ home_dir }}/%s"\n'
+sec_add() { # src dest text
+  mkdir -p "$(dirname "dotfiles/$1")"
+  printf '%s\n' "$3" > "dotfiles/$1"
+  # shellcheck disable=SC2059
+  { printf "$SEC_ENTRY" "$1" "$2"; sed '1,/^dotfiles_files:/d' config.yml; } > new.yml
+  mv new.yml config.yml
+}
+sec_break sec_add netrc .netrc 'machine example.com'
+assert_refused "a file where passwords are kept" ".netrc"
+sec_break sec_add npm .npmrc '//registry.npmjs.org/:_authToken=x'
+assert_refused "a settings file with a token in it" ".npmrc"
+sec_break sec_add npm .npmrc 'save-exact=true'
+assert_true "one without a token is fine" "$([[ "$(sec_lint)" == *"ok   nothing on the secrets list"* ]] && echo 0 || echo 1)"
+sec_break sec_add ssh/config .ssh/config 'Host *'
+echo .ssh > "${SEC}/secrets.txt"
+assert_true "so is ~/.ssh/config, with .ssh on the list" "$([[ "$(sec_lint)" == *"ok   nothing on the secrets list"* ]] && echo 0 || echo 1)"
+sec_break sec_add env .env 'EDITOR=nvim'
+assert_refused "a usual place" ".env"
+echo '!.env' > "${SEC}/secrets.txt"
+assert_true "unless secrets.txt says it is no secret" "$([[ "$(sec_lint)" == *"ok   nothing on the secrets list"* ]] && echo 0 || echo 1)"
+sec_break bash -c 'echo .config/nvim/init.lua > secrets.txt'
+assert_refused "a file of a managed folder that is on the list" "dotfiles/nvim/init.lua"
+sec_break bash -c 'mkdir -p dotfiles/aws && echo x > dotfiles/aws/credentials'
+assert_refused "one that config.yml doesn't mention" "dotfiles/aws/credentials"
+rm -rf "$SEC_DIR"
+playbook > "$LOG" 2>&1
+
+# =============================================================================
+section "19. The fixture survived the suite"
 # =============================================================================
 # Everything above ran against it, and several cases deliberately broke and
 # restored it. If it did not come out identical, some assertion above tested a

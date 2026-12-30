@@ -49,6 +49,11 @@
             tree_src_dirs.files | map(attribute='path')
             | map('regex_replace', '^' ~ tree_root ~ '/' ~ tree.src ~ '/', '') | list)
         }}
+      # A secret is never in the repo, so its absence there says nothing. Keep it,
+      # what is in it, and the directories that lead to it.
+      when:
+        - not (tree.dest ~ '/' ~ item ~ '/') is match(secrets_in_trees_pattern)
+        - secrets_in_trees | select('match', (tree.dest ~ '/' ~ item ~ '/') | regex_escape) | list | length == 0
 
     # Re-listed after the directory prune: anything inside a directory that just
     # went away is already gone, and must not be looked for again.
@@ -80,3 +85,4 @@
             tree_src_files.files | map(attribute='path')
             | map('regex_replace', '^' ~ tree_root ~ '/' ~ tree.src ~ '/', '') | list)
         }}
+      when: not (tree.dest ~ '/' ~ item ~ '/') is match(secrets_in_trees_pattern)

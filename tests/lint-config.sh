@@ -115,6 +115,14 @@ assert_empty "no GitHub tokens" \
   "$(grep_config -lE '(ghp_|gho_|ghs_|github_pat_)[A-Za-z0-9_]{20,}')"
 assert_empty "no PRIVATE KEY blocks" \
   "$(grep_config -l 'BEGIN [A-Z ]*PRIVATE KEY')"
+assert_empty "no tokens from other services" \
+  "$(grep_config -lE '(^|[^A-Za-z0-9_-])((sk|rk)_(live|test)_[A-Za-z0-9]{16,}|sk-(ant|proj)-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{36}|dp\.(pt|st|ct|sa)\.[A-Za-z0-9_.-]{20,}|AGE-SECRET-KEY-1[0-9A-Z]{20,})')"
+# What `make secrets` puts in the encrypted backup has no place here. The same
+# script stops a run and a pull.
+if [[ -f "${CONFIG_ROOT}/config.yml" ]]; then
+  assert_empty "nothing on the secrets list is saved here" \
+    "$("$PY" "${TESTS_DIR}/../scripts/secret_paths.py" lint "$CONFIG_ROOT" 2>&1)"
+fi
 # ~/.zsh_keys holds live tokens and is sourced by the shell config only if it
 # exists. It must never be in the repo — gitignored is not the same as absent,
 # and this is the check that proves it.

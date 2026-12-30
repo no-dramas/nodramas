@@ -208,6 +208,12 @@ What you choose is kept in `secrets.txt` in your config repo: one path a line,
 relative to your home folder, and **never any contents**. After the backup it offers
 to commit that file and push it, and leaves your other changes alone.
 
+**Nothing on that list goes in your config repo**, and neither does anything in the
+usual places. `make pull` and `make compare` leave those files out, and pruning
+leaves them alone. If your repo saves one anyway, `make install` and
+`make lint-config` stop and name it. If a usual place holds no secret for you, say so
+with a line like `!.env` in `secrets.txt`.
+
 Sign-ins, like Fly's or Expo's, are offered but not ticked, because signing in again
 does the same. On a Mac some tools, `gh` and Docker among them, keep theirs in the
 Keychain. No file holds those, so they can't be in the backup.

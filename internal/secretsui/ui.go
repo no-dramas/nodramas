@@ -23,6 +23,7 @@ type Config struct {
 	ListFile string
 	List     []string
 	Status   secrets.Status
+	Managed  secrets.Managed // what the config repo saves
 
 	Restore bool
 	File    string // the backup to restore, if the person named one
@@ -506,13 +507,22 @@ func (m *Model) page(w, h int) (string, [][2]string) {
 			if !i.Listed && len(m.List) > 0 {
 				tag = accent.Render("  not in your list")
 			}
+			if m.Managed.Clash(i.Path) != "" {
+				tag = bad.Render("  also in your config repo")
+			}
 			lines = append(lines, box+" ~/"+i.Path+dim.Render(note)+tag)
 		}
 		top := m.Status.Line() + "\n\nWhat should be in the backup?"
 		if len(lines) == 0 {
 			top += "\n\nI found nothing in the usual places."
 		}
-		return list(top, lines, ""), [][2]string{move, {"space", "tick"}, {"a", "add another"}, {"return", "next"}, quit}
+		bottom := ""
+		if at := min(m.cursor, len(m.items)-1); at >= 0 {
+			if c := m.Managed.Clash(m.items[at].Path); c != "" {
+				bottom = "\n\n" + bad.Render(wrap("Your config repo saves ~/"+c+" unencrypted. If it is a secret, take it out of config.yml and the repo. make install stops until then."))
+			}
+		}
+		return list(top, lines, bottom), [][2]string{move, {"space", "tick"}, {"a", "add another"}, {"return", "next"}, quit}
 
 	case adding:
 		line := []rune(m.path)

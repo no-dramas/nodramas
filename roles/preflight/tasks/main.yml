@@ -271,6 +271,55 @@
       this project's copy-don't-symlink design exists to prevent.
   when: preflight_bad_dests | length > 0
 
+# --- nothing in it is a secret ------------------------------------------------
+
+# Files on the secrets list belong in the encrypted backup, never in git. This
+# stops a run for a second reason too: the repo's copy would land on top of the
+# one that was just restored.
+- name: Look for secrets in the config repo
+  ansible.builtin.command:
+    argv: ["{{ ansible_playbook_python }}", "{{ repo_root }}/scripts/secret_paths.py", check, "{{ config_root }}"]
+    stdin: >-
+      {%- set out = [] -%}
+      {%- for e in preflight_entries if e.key in preflight_path_keys -%}
+        {%- set _ = out.append({'key': e.key, 'index': e.index, 'dest': e.entry.dest,
+                                'src': preflight_path_key_dirs[e.key] ~ '/' ~ e.entry.src}) -%}
+      {%- endfor -%}
+      {{ out | to_json }}
+  register: preflight_secrets_out
+  changed_when: false
+  check_mode: false
+
+- name: Work out what to do about them
+  ansible.builtin.set_fact:
+    preflight_secret_problems: "{{ (preflight_secrets_out.stdout | from_json).problems }}"
+    # sync_tree.yml and capture.yml step around these.
+    secrets_in_trees: "{{ (preflight_secrets_out.stdout | from_json).inside }}"
+
+# Matches a path that is one of them or in one, given a slash at its end. (?!) is
+# for none: it matches nothing, where an empty pattern would match everything.
+- name: Turn those into a pattern
+  ansible.builtin.set_fact:
+    secrets_in_trees_pattern: "({{ secrets_in_trees | map('regex_escape') | join('|') | default('(?!)', true) }})/"
+
+- name: Fail if the config repo holds a secret
+  ansible.builtin.fail:
+    msg: |-
+      {{ config_root }} saves files that belong in the encrypted secrets backup.
+      Nothing was copied.
+
+      {% for p in preflight_secret_problems %}
+        {{ p }}
+      {% endfor %}
+
+      Take each one out of the repo, and its entry out of config.yml. `make secrets`
+      backs it up instead. If it was ever committed it is still in the git history,
+      so replace that key or token.
+
+      Not a secret after all? In {{ config_root }}/secrets.txt, take out its line. For
+      a usual place that isn't in there, add one with a ! in front, like: !.env
+  when: preflight_secret_problems | length > 0
+
 - name: Report what is about to be applied
   ansible.builtin.debug:
     msg: >-
