@@ -459,13 +459,17 @@ func (m *Machine) appsInstalled(ctx context.Context) bool {
 		return false
 	}
 	var f struct {
-		Homebrew struct{ Formulae, Casks []string }
+		Homebrew struct {
+			Formulae, Casks []string
+			MacFormulae     []string `yaml:"macos_formulae"`
+		}
 	}
 	if yaml.Unmarshal(b, &f) != nil {
 		return false
 	}
 	want := map[string][]string{"--formula": f.Homebrew.Formulae}
 	if runtime.GOOS == "darwin" {
+		want["--formula"] = append(want["--formula"], f.Homebrew.MacFormulae...)
 		want["--cask"] = f.Homebrew.Casks
 	}
 	for kind, names := range want {

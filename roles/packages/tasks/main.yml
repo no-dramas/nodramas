@@ -17,7 +17,9 @@
 
 - name: Work out what is missing
   ansible.builtin.set_fact:
-    packages_formulae: "{{ homebrew.formulae | default([], true) | reject('in', packages_formulae_present.stdout_lines) | list }}"
+    # macos_formulae: some build only on macOS, and Homebrew stops at one of them
+    # on Linux.
+    packages_formulae: "{{ (homebrew.formulae | default([], true) + (homebrew.macos_formulae | default([], true) if is_macos else [])) | reject('in', packages_formulae_present.stdout_lines) | list }}"
     # Casks are macOS-only — Linuxbrew has no cask support.
     packages_casks: "{{ (homebrew.casks | default([], true) | reject('in', packages_casks_present.stdout_lines) | list) if is_macos else [] }}"
 
