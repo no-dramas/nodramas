@@ -133,6 +133,25 @@ func TestOpensABackupMadeByHand(t *testing.T) {
 	}
 }
 
+// A Mac's tar fills its output up with zeros after the end of the gzip data.
+func TestOpensWhatAMacsTarMakes(t *testing.T) {
+	plain, err := pack([]file{{name: ".netrc", mode: 0o600, data: []byte("a token")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := seal(append(plain, make([]byte, 10240-len(plain))...), pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := filepath.Join(t.TempDir(), "x.enc")
+	if err := os.WriteFile(f, sealed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := Open(t.TempDir(), f, pw); err != nil || len(o.New) != 1 {
+		t.Error(o, err)
+	}
+}
+
 func TestAWrongPasswordOrADamagedFileOpensNothing(t *testing.T) {
 	home, list := machine(t)
 	r := backup(t, home, list)

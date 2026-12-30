@@ -167,6 +167,8 @@ func unpack(plain []byte) (files, dirs []file, err error) {
 	if err != nil {
 		return nil, nil, ErrPassword
 	}
+	// A Mac's tar pads its output with zeros, which aren't another gzip stream.
+	gz.Multistream(false)
 	broken := func(err error) error { return fmt.Errorf("the backup is damaged: %w", err) }
 	limited := &io.LimitedReader{R: gz, N: 2 * limit}
 	tr := tar.NewReader(limited)
