@@ -233,6 +233,21 @@ assert_is_dir "${HOME}/.claude/skills/impeccable-fake"
 assert_symlink_to "${HOME}/.claude/skills/${SKILL}" "${HOME}/.agents/skills/${SKILL}"
 rm -rf "${HOME}/.claude/skills/impeccable-fake"
 
+# The one skill the engine ships itself sits beside them, as a real copy.
+readonly OWN_SKILL="${HOME}/.claude/skills/nodramas-config"
+assert_is_dir "$OWN_SKILL"
+assert_same_content "the engine's own skill is installed" \
+  "${REPO}/skills/nodramas-config/SKILL.md" "${OWN_SKILL}/SKILL.md"
+# Unless the config repo has its own version, which a run must not write through.
+mkdir "${FIXTURE}/agents/skills/nodramas-config"
+echo "mine" > "${FIXTURE}/agents/skills/nodramas-config/SKILL.md"
+rm -rf "$OWN_SKILL"
+playbook > "$LOG" 2>&1
+assert_eq "a config repo's own version of that skill wins" "mine" "$(cat "${OWN_SKILL}/SKILL.md")"
+rm -rf "${FIXTURE}/agents/skills/nodramas-config"
+playbook > "$LOG" 2>&1
+assert_is_dir "$OWN_SKILL"
+
 # Migration: a machine that ran the OLD layout has ~/.claude/skills as a whole-dir
 # symlink into ~/.agents/skills. The run must turn it back into a REAL directory
 # and link each shared skill in — without writing the per-skill links THROUGH the
@@ -800,7 +815,86 @@ rm -rf "$(dirname "$CFGSRC")" "$(dirname "$DEST_NEW")" "$(dirname "$DEST_OCCUPIE
   "$(dirname "$ENGSRC")" "$(dirname "$ENGDEST")"
 
 # =============================================================================
-section "16. The fixture survived the suite"
+section "16. A scaffolded config folder is a git repo"
+# =============================================================================
+SCAFFOLDED="$(mktemp -d)/config"
+"${REPO}/scripts/scaffold.sh" "$SCAFFOLDED" > "$LOG" 2>&1
+assert_eq "scaffold makes the config folder a git repo" "true" \
+  "$(git -C "$SCAFFOLDED" rev-parse --is-inside-work-tree 2>&1)"
+assert_empty "with no remote, so nothing is uploaded unasked" "$(git -C "$SCAFFOLDED" remote)"
+assert_succeeds "its manifest keeps ~/.claude/skills a real directory" \
+  grep -q '^claude_skill_dir:' "${SCAFFOLDED}/config.yml"
+assert_eq "compare says a repo with no commits needs one" "1" \
+  "$("${REPO}/scripts/compare.sh" "$SCAFFOLDED" 2>&1 | grep -c 'no commits yet')"
+rm -rf "$(dirname "$SCAFFOLDED")"
+
+# =============================================================================
+section "17. Compare finds what isn't saved, and changes nothing"
+# =============================================================================
+CMP_DIR="$(mktemp -d)"
+CMP="${CMP_DIR}/config"
+cp -R "$FIXTURE" "$CMP"
+cmp_commit() {
+  git -C "$CMP" add -A
+  git -C "$CMP" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q -m "$1"
+}
+assert_eq "compare says a folder that is not a git repo should be one" "1" \
+  "$("${REPO}/scripts/compare.sh" "$CMP" 2>&1 | grep -c 'not a git repo yet')"
+git -C "$CMP" init -q -b main
+cmp_commit one
+playbook > "$LOG" 2>&1
+
+# The repo moves on and this machine doesn't: aliases is only behind, zshrc is
+# behind and edited too, and starship is edited and current.
+echo '# added in the repo later' >> "${CMP}/dotfiles/shell/20-aliases.sh"
+echo '# added in the repo later' >> "${CMP}/dotfiles/zsh/zshrc"
+cmp_commit two
+echo '# typed on the machine' >> "${HOME}/.zshrc"
+echo '# typed on the machine' >> "${HOME}/.config/shell/900-starship.sh"
+echo '# new on the machine' > "${HOME}/.config/shell/99-mine.sh"
+home_state() { hash_file "${HOME}/.zshrc" "${HOME}"/.config/shell/*.sh; }
+CMP_HOME_BEFORE="$(home_state)"
+
+# A brew that has one more formula than packages.yml, and one from a tap.
+mkdir "${CMP_DIR}/bin"
+cat > "${CMP_DIR}/bin/brew" <<'STUB'
+#!/bin/sh
+case "$*" in
+  *--caskroom*) echo /nonexistent ;;
+  *--cask*) ;;
+  *--full-name*) printf 'zsh\nhtop\nacme/tap/widget\n' ;;
+  *) printf 'zsh\nhtop\nwidget\n' ;;
+esac
+STUB
+chmod +x "${CMP_DIR}/bin/brew"
+# shellcheck disable=SC2031
+CMP_OUT="$(PATH="${CMP_DIR}/bin:${PATH}" "${REPO}/scripts/compare.sh" "$CMP" 2>&1)"
+# The lines of one section of the output.
+cmp_section() { printf '%s\n' "$CMP_OUT" | awk -v t="$1" 'index($0, t) == 1 { on = 1; next } /^$/ { on = 0 } on'; }
+
+assert_eq "an edited file is listed, with the version it was edited from" \
+  "  dotfiles/shell/900-starship.sh
+  dotfiles/zsh/zshrc (edited from the older version $(git -C "$CMP" rev-parse --short HEAD~1))" \
+  "$(cmp_section 'Edited on this machine')"
+assert_eq "a new file in a managed folder is listed" "  dotfiles/shell/99-mine.sh" \
+  "$(cmp_section 'New files')"
+assert_eq "a file that is only out of date is not offered as an edit" \
+  "  dotfiles/shell/20-aliases.sh" "$(cmp_section 'Older here')"
+assert_eq "packages that aren't saved are listed, naming a tap" \
+  "  htop
+  widget (from the tap acme/tap)" "$(cmp_section 'Formulae installed here')"
+assert_empty "it never prints what is in a file" \
+  "$(printf '%s\n' "$CMP_OUT" | grep 'typed on the machine')"
+assert_eq "compare leaves the machine alone" "$CMP_HOME_BEFORE" "$(home_state)"
+assert_empty "compare leaves the config checkout alone" "$(git -C "$CMP" status --porcelain)"
+CMP_TREE="$(printf '%s\n' "$CMP_OUT" | sed -n 's/^Worktree: //p')"
+assert_succeeds "the worktree it names can be removed" \
+  git -C "$CMP" worktree remove --force "$CMP_TREE"
+rm -rf "$CMP_DIR" "$(dirname "$CMP_TREE")" "${HOME}/.config/shell/99-mine.sh"
+playbook > "$LOG" 2>&1
+
+# =============================================================================
+section "18. The fixture survived the suite"
 # =============================================================================
 # Everything above ran against it, and several cases deliberately broke and
 # restored it. If it did not come out identical, some assertion above tested a

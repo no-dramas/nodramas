@@ -43,6 +43,10 @@ scaffold: ## Build a starter config repo from this machine: make scaffold DIR=~/
 pull: ## Copy this machine's live config back into the config repo, to review and commit
 	ansible-playbook playbooks/capture.yml $(if $(CONFIG),-e config_root="$(CONFIG)")
 
+.PHONY: compare
+compare: ## List what this machine has that the config repo doesn't, changing neither
+	@scripts/compare.sh $(if $(CONFIG),"$(CONFIG)")
+
 .PHONY: lint
 lint: ## Static checks on the engine — syntax, and that it ships no config at all
 	@tests/lint.sh

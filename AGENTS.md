@@ -18,6 +18,11 @@ That sentence settles every "where does this go?" question. If you are about to
 add a dotfile, a package, or a path map to this repo: don't. It goes in the
 config repo.
 
+One exception: `skills/nodramas-config`, the skill that updates a config repo from
+a machine. It is this engine's own manual, so the `agents` role copies it to
+`~/.claude/skills/nodramas-config`. Don't add a second skill; `tests/lint.sh`
+checks.
+
 Copies, not symlinks — this was deliberate. A symlink farm makes every machine
 depend on a checkout staying exactly where it is; move it, delete it, or check
 out a branch that renames a file, and every link dangles at once. Real files are
@@ -29,6 +34,12 @@ Two directions, one manifest:
 - **pull** — `playbooks/capture.yml` (`make pull`) copies the machine's live
   config back into the config repo, to review and commit. It never commits and
   never touches the machine.
+
+`make compare` (`scripts/compare.sh`) is the read-only version of a pull: it pulls
+into a temporary worktree of the config repo and lists what the machine has that
+the repo doesn't. It tells an edit from a machine that is merely behind by looking
+for the file in the repo's history. Saving the second kind would undo a merged
+change.
 
 Both read the same `dest`/`src` map — `config.yml` in the config repo — so they
 cannot drift. A new entry there is picked up by both, and by `backup`, for free.
@@ -210,6 +221,7 @@ make lint                          # engine: syntax, and that it ships no config
 make lint-config CONFIG=<path>     # a config repo's data rules
 make test-go                       # the guided installer's unit tests
 make test                          # a real run in a throwaway Linux container
+make compare                       # what does this machine have that its config repo doesn't?
 make check                         # what would the playbook change on THIS machine?
 make ci                            # all of it, against the fixture
 ```
