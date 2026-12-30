@@ -55,6 +55,7 @@ section "Shell syntax"
 # /bin/bash on macOS is still 3.2, and bootstrap.sh runs before anything newer
 # is installed — so it must parse there, not just under whatever bash is on PATH.
 assert_succeeds "bootstrap.sh parses under bash 3.2" /bin/bash -n bootstrap.sh
+assert_succeeds "install.sh parses under bash 3.2" /bin/bash -n install.sh
 # scaffold.sh has the same constraint for the same reason: it is what someone
 # runs on a machine that has nothing yet, to build their first config repo.
 assert_succeeds "scripts/scaffold.sh parses under bash 3.2" /bin/bash -n scripts/scaffold.sh
@@ -73,7 +74,7 @@ if command -v shellcheck > /dev/null 2>&1; then
   section "shellcheck"
   while IFS= read -r script; do
     assert_succeeds "$script is clean" shellcheck "$script"
-  done < <(git ls-files 'bootstrap.sh' 'tests/*.sh' 'scripts/*.sh' ':!tests/fixtures/')
+  done < <(git ls-files 'bootstrap.sh' 'install.sh' 'tests/*.sh' 'scripts/*.sh' ':!tests/fixtures/')
 fi
 
 # =============================================================================
@@ -109,7 +110,7 @@ assert_empty "no path maps in roles/*/vars/main.yml" \
 # checked in — so the suite has real config paths to name without needing yours.
 assert_empty "the engine's runtime hardcodes no config paths" \
   "$(git grep -nE '(^|[^/_a-z.])(dotfiles|agents)/(zsh|shell|git|nvim|claude|skills|starship)/' \
-      -- 'bootstrap.sh' 'Makefile' 'ansible.cfg' 'playbooks/' 'roles/' 'inventory/' \
+      -- 'bootstrap.sh' 'install.sh' 'cmd/' 'internal/' 'callback_plugins/' 'Makefile' 'ansible.cfg' 'playbooks/' 'roles/' 'inventory/' \
       2>/dev/null | head -5)"
 
 # The everyday way to point the engine at a config is a symlink or clone at

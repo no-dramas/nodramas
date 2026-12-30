@@ -174,11 +174,41 @@ everything else passes through to `ansible-playbook`. They are mutually exclusiv
 (one names a path, one fetches it), and `--config-repo` clones *after* the prereq
 step, same reason as the engine.
 
+## The guided installer
+
+`cmd/nodramas` is a Go program (Bubble Tea) that `install.sh` starts on a Mac. It
+does not replace the playbook, it runs it: anything that installs a package or
+copies a file stays in the roles.
+
+- `internal/steps` is the logic: what the steps are, and whether each is done.
+  `internal/term` runs commands on a pseudo-terminal and opens the Rex pane.
+  `internal/ui` only draws and reads keys.
+- **A step is done when `Check` says so**, not because a file says it ran. The
+  state file holds only what can't be checked. Give a new step a `Check` if there
+  is any way to.
+- **It runs before Homebrew, git and Python.** Only what ships with macOS can be
+  assumed until the `homebrew` step is done.
+- **Commands get no controlling terminal**, so one that asks a question fails
+  rather than hangs. One that has to ask is a `Terminal` step.
+- **The licence before `xcode-select`.** Once Xcode is the selected one, an
+  unaccepted licence stops Homebrew and git.
+- What a person's own steps are belongs in their `steps.yml`, never here.
+- `scripts/sudo-askpass.sh` is embedded in the program (`scripts/embed.go`), so
+  there is one copy of it.
+
+A new Mac has no Go, so `install.sh` downloads the program from the latest
+release. `release.yml` makes one whenever a change to it reaches `main`. In a
+checkout with Go installed, it is built from there.
+
+CI runs a real install on a macOS runner (`TestRealMac`). It can't cover the App
+Store, the sign-ins, the password window or Rex.
+
 ## Testing a change
 
 ```bash
 make lint                          # engine: syntax, and that it ships no config
 make lint-config CONFIG=<path>     # a config repo's data rules
+make test-go                       # the guided installer's unit tests
 make test                          # a real run in a throwaway Linux container
 make check                         # what would the playbook change on THIS machine?
 make ci                            # all of it, against the fixture

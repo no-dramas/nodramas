@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#
+# Starts the guided install on a Mac. It works on a brand new one: this needs only
+# what macOS ships with.
+#
+#   curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/install.sh \
+#     | bash -s -- --config-repo git@github.com:you/your-config.git
+#
+# From a checkout it is what `make install` runs. On Linux, or with no terminal to
+# show screens in, that hands over to bootstrap.sh, which does the same install
+# without them.
+#
+# /bin/bash is 3.2 on macOS, so this has the same limits bootstrap.sh does.
+
+set -euo pipefail
+
+SELF="${BASH_SOURCE[0]:-}"
+REPO_DIR=""
+if [[ -n "$SELF" ]]; then
+  REPO_DIR="$(cd -- "$(dirname -- "$SELF")" && pwd)"
+  [[ -f "${REPO_DIR}/bootstrap.sh" ]] || REPO_DIR=""
+fi
+readonly BIN="${HOME}/.local/bin/nodramas"
+readonly RELEASE="${NODRAMAS_RELEASE_URL:-https://github.com/no-dramas/nodramas/releases/latest/download}"
+
+say() { printf '%s\n' "$*"; }
+
+plain() {
+  if [[ -n "$REPO_DIR" ]]; then
+    exec "${REPO_DIR}/bootstrap.sh" "$@"
+  fi
+  say "nodramas: $PLAIN_REASON" >&2
+  say "The install without screens: https://github.com/no-dramas/nodramas#quickstart" >&2
+  exit 1
+}
+
+# Built from this checkout when that's possible, so the program matches the
+# playbooks beside it.
+build() {
+  [[ -n "$REPO_DIR" ]] && command -v go > /dev/null 2>&1 || return 1
+  say "Building the installer"
+  (cd "$REPO_DIR" && go build -o "$BIN" ./cmd/nodramas)
+}
+
+download() {
+  local arch name tmp
+  case "$(uname -m)" in
+    arm64) arch=arm64 ;;
+    *) arch=amd64 ;;
+  esac
+  name="nodramas-darwin-${arch}"
+  tmp="$(mktemp -d)" || return 1
+  say "Getting the installer"
+  if curl -fsSL -o "${tmp}/${name}" "${RELEASE}/${name}" &&
+    curl -fsSL -o "${tmp}/${name}.sha256" "${RELEASE}/${name}.sha256" &&
+    (cd "$tmp" && shasum -a 256 -c "${name}.sha256" > /dev/null); then
+    chmod 755 "${tmp}/${name}"
+    # mv, not cp: writing over a program that is running breaks it.
+    mv -f "${tmp}/${name}" "$BIN"
+    rm -rf "$tmp"
+    return 0
+  fi
+  rm -rf "$tmp"
+  return 1
+}
+
+main() {
+  PLAIN_REASON="the guided install is for macOS."
+  [[ "$(uname -s)" == "Darwin" ]] || plain "$@"
+  # Under curl | bash, stdin is this script. The person is still at /dev/tty.
+  PLAIN_REASON="there is no terminal to show the guided install in."
+  { [[ -t 1 ]] && : < /dev/tty; } 2> /dev/null || plain "$@"
+
+  mkdir -p "$(dirname -- "$BIN")"
+  if ! build && ! download; then
+    PLAIN_REASON="couldn't download the guided installer. Check the connection and run this again."
+    [[ -z "$REPO_DIR" ]] || say "Couldn't get the guided installer, so this is the plain one."
+    plain "$@"
+  fi
+  if [[ -n "$REPO_DIR" ]]; then
+    set -- --engine "$REPO_DIR" "$@"
+  fi
+  exec "$BIN" "$@" < /dev/tty
+}
+
+main "$@"

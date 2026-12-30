@@ -78,6 +78,34 @@ for f in config.yml packages.yml; do
   fi
 done
 
+# steps.yml is optional. The guided installer refuses a broken one, but by then
+# there is a new Mac waiting on it.
+if [[ -f "${CONFIG_ROOT}/steps.yml" ]]; then
+  py_bad_steps() {
+    "$PY" - "$CONFIG_ROOT" 2>&1 <<'PY'
+import pathlib, re, sys, yaml
+
+data = yaml.safe_load((pathlib.Path(sys.argv[1]) / 'steps.yml').read_text()) or {}
+for key in set(data) - {'rex', 'xcode', 'steps'}:
+    print(f'unknown key: {key}')
+seen = set()
+for i, step in enumerate(data.get('steps') or [], 1):
+    name = step.get('title') or f'step {i}'
+    if not step.get('title'):
+        print(f'step {i} has no title')
+    if sum(bool(str(step.get(k) or '').strip()) for k in ('run', 'terminal', 'do')) != 1:
+        print(f'{name}: needs exactly one of run, terminal or do')
+    for key in set(step) - {'title', 'run', 'terminal', 'do', 'check', 'open'}:
+        print(f'{name}: unknown key {key}')
+    slug = re.sub('[^a-z0-9]+', '-', name.lower()).strip('-')
+    if slug in seen:
+        print(f'{name}: two steps have this title')
+    seen.add(slug)
+PY
+  }
+  assert_empty "steps.yml is a list the guided installer can follow" "$(py_bad_steps)"
+fi
+
 # =============================================================================
 section "6. No secrets"
 # =============================================================================

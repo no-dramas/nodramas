@@ -67,8 +67,16 @@ coexist, and only the links nodramas created are ever pruned.
 
 ## Quickstart
 
-**Already have a config repo?** One command sets up a bare machine — the engine
-fetches your config and runs:
+**Already have a config repo?** On a Mac, one command starts a guided install that
+stays until the machine is finished:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/install.sh \
+  | bash -s -- --config-repo git@github.com:you/your-config.git
+```
+
+See [the guided install](#the-guided-install). On Linux, or to do without the
+screens:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/bootstrap.sh \
@@ -112,6 +120,45 @@ manifest for what it finds, commenting out the rest. It writes the **manifest,
 not the files** — that order matters, because `make pull` only copies paths the
 manifest names, so an empty manifest would pull nothing, forever.
 
+## The guided install
+
+On a Mac, `make install` runs `cmd/nodramas`: a terminal program that sits on top
+of the playbook. It installs what it can, tries again up to three times when
+something fails, and shows you what to do when it's your turn. Steps that finish
+by themselves, like Xcode arriving from the App Store, are watched while
+everything else carries on.
+
+- **Quitting is safe.** It looks at the machine to see what is done, so run it
+  again after a crash or a restart and it picks up from there.
+- **You see the real output.** In [Rex](https://www.superlogical.com/rex) it opens
+  a second terminal beside itself for it. Anywhere else it takes half the screen.
+- **GitHub sign-in comes first** when your config still has to be cloned from
+  there. A `git@github.com:` URL works without an SSH key.
+
+What happens after the packages and dotfiles is up to `steps.yml` in your config
+repo:
+
+```yaml
+rex: true                     # suggest running this from Rex
+xcode: true                   # install Xcode, then set it up
+steps:
+  - title: Languages
+    run: mise install         # the installer runs it
+  - title: Sign in to Fly
+    terminal: fly auth login  # it asks questions, so it gets the screen
+    check: fly auth whoami    # succeeds once this is done
+  - title: Allow Karabiner
+    do: Allow it in System Settings.   # only you can do this
+    open: Karabiner-Elements  # a link or an app, for the "o" key
+```
+
+Each step has a `title` and exactly one of `run`, `terminal` and `do`. `check` and
+`open` are optional. With a `check`, a step counts as done when it succeeds;
+without one, once it has run or you say so. They happen in the order listed.
+
+`make demo` shows the screens and changes nothing. `make install-plain` is the
+install without them.
+
 ## Where your config is found
 
 First hit wins:
@@ -137,11 +184,14 @@ config.yml     the manifest: every src -> dest pair
 packages.yml   what Homebrew installs
 dotfiles/      lands in ~ and ~/.config
 agents/        lands in ~/.agents and ~/.claude
-next-steps.md  optional: printed when an install succeeds
+steps.yml      optional: what the guided install does after all that
+next-steps.md  optional: printed when an install without screens succeeds
 ```
 
 `next-steps.md` is for what no script can do: signing in, allowing permissions.
-It is shown with `glow` if that is installed, as plain text if not.
+It is shown with `glow` if that is installed, as plain text if not. Without one,
+`steps.yml` is printed instead; without that, the guided install shows
+`next-steps.md` as its last step.
 
 `config.yml` needs seven list keys (`[]` if you have none; entries are
 `{src, dest}`, trees also take `prune`), plus `claude_skill_dir`:
@@ -187,7 +237,9 @@ is what the test suite runs against, so it is kept real rather than illustrative
 make requirements   # what the engine needs, and what your config provides
 make scaffold       # build a starter config repo from this machine
 make check          # dry run: what would change on this machine?
-make install        # run it
+make install        # run it: guided on a Mac, plain on Linux
+make install-plain  # run it without the screens
+make demo           # look at the guided install's screens (needs go)
 make pull           # copy the machine's live config back into your config repo
 make lint           # static checks on the engine
 make lint-config CONFIG=~/nodramas-config   # static checks on a config repo
@@ -195,7 +247,7 @@ make test           # integration suite in a Linux container (needs docker)
 make ci             # everything, against the fixture
 ```
 
-`bootstrap.sh` is what `make install` runs. It walks a bare machine up to a full
+`bootstrap.sh` is what `make install-plain` runs. It walks a bare machine up to a full
 run — system packages, then Homebrew, then Ansible, then the collection, then the
 playbook — and every step is a no-op once done. Any `ansible-playbook` argument
 passes straight through:

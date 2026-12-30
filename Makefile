@@ -12,8 +12,20 @@ help: ## Show this help
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
 
 .PHONY: install
-install: ## Set up this machine (Homebrew, Ansible, then the playbook)
+install: ## Set up this machine: guided on a Mac, plain on Linux
+	./install.sh $(if $(CONFIG),--config "$(CONFIG)")
+
+.PHONY: install-plain
+install-plain: ## The same install without the screens (what Linux always gets)
 	./bootstrap.sh $(if $(CONFIG),--config "$(CONFIG)")
+
+.PHONY: demo
+demo: ## Show the guided installer's screens, changing nothing (needs go)
+	go run ./cmd/nodramas --demo
+
+.PHONY: test-go
+test-go: ## Unit tests for the guided installer (needs go)
+	go vet ./... && go test -race ./...
 
 .PHONY: check
 check: ## Dry run: what would the playbook change?
