@@ -13,6 +13,9 @@
   community.general.homebrew_cask:
     name: "{{ homebrew.casks }}"
     state: present
+    # Take over an app that was installed by hand. Without this, brew stops the
+    # whole run with "there is already an App at ...".
+    install_options: adopt
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
     # Some casks are a .pkg, which brew installs with sudo.
