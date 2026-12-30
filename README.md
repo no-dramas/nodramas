@@ -170,6 +170,44 @@ without one, once it has run or you say so. They happen in the order listed.
 `make demo` shows the screens and changes nothing. `make install-plain` is the
 install without them.
 
+## Secrets
+
+SSH keys and tokens don't belong in your config repo, but a new machine needs them,
+and a private config repo may need the SSH key before anything can be installed.
+`nodramas secrets` keeps them in one encrypted file that you store in your own cloud
+storage.
+
+```bash
+make secrets           # choose what goes in, choose a password, and it's made
+make secrets-status    # has anything changed since the last one?
+```
+
+It opens the new file again to check it before it says it's done, and keeps the
+backup before it as `secrets.previous.enc`. It offers the Google Drive, iCloud Drive,
+Dropbox and OneDrive folders it finds. Without one of those, upload the file
+yourself. What goes in is listed in `secrets.txt` in your config repo: one path a
+line, relative to your home folder, and never any contents.
+
+**Nobody can open the file without the password, and it can't be reset.** Keep the
+password somewhere that isn't in the backup and isn't only on that machine.
+
+**On a new Mac**, download `secrets.enc`, then run this before the install:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/install.sh \
+  | bash -s -- secrets restore
+```
+
+It leaves files that are already there alone unless you say otherwise. The file is
+plain openssl and tar, so this does the same with nothing downloaded, on Linux too:
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in ~/Downloads/secrets.enc | tar xzf - -C ~
+```
+
+That one replaces files without asking. Leave out `-iter 600000` for a file you made
+by hand without it. `secrets restore` opens both kinds.
+
 ## Where your config is found
 
 First hit wins:

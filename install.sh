@@ -6,6 +6,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/no-dramas/nodramas/main/install.sh \
 #     | bash -s -- --config-repo git@github.com:you/your-config.git
 #
+# With `secrets restore` in place of --config-repo it puts an encrypted backup of
+# your keys back first, which a private config repo may need.
+#
 # From a checkout it is what `make install` runs. On Linux, or with no terminal to
 # show screens in, that hands over to bootstrap.sh, which does the same install
 # without them.
@@ -26,6 +29,12 @@ readonly RELEASE="${NODRAMAS_RELEASE_URL:-https://github.com/no-dramas/nodramas/
 say() { printf '%s\n' "$*"; }
 
 plain() {
+  # bootstrap.sh knows nothing about secrets.
+  if [[ "${1:-}" == secrets ]]; then
+    say "nodramas: $PLAIN_REASON" >&2
+    say "Without this program: https://github.com/no-dramas/nodramas#secrets" >&2
+    exit 1
+  fi
   if [[ -n "$REPO_DIR" ]]; then
     exec "${REPO_DIR}/bootstrap.sh" "$@"
   fi
@@ -66,7 +75,19 @@ download() {
 
 main() {
   PLAIN_REASON="the guided install is for macOS."
-  [[ "$(uname -s)" == "Darwin" ]] || plain "$@"
+  if [[ "$(uname -s)" != "Darwin" ]]; then
+    # There is no download for Linux, but the secrets half works there.
+    if [[ "${1:-}" == secrets ]]; then
+      mkdir -p "$(dirname -- "$BIN")"
+      if build; then exec "$BIN" "$@"; fi
+      PLAIN_REASON="on Linux this needs Go and a checkout."
+    fi
+    plain "$@"
+  fi
+  # Asks nothing and draws nothing, so it can do without a terminal.
+  if [[ "${1:-}" == secrets && "${2:-}" == status && -x "$BIN" ]]; then
+    exec "$BIN" "$@"
+  fi
   # Under curl | bash, stdin is this script. The person is still at the terminal.
   PLAIN_REASON="there is no terminal to show the guided install in."
   { [[ -t 1 ]] && : < /dev/tty; } 2> /dev/null || plain "$@"
@@ -74,10 +95,10 @@ main() {
   mkdir -p "$(dirname -- "$BIN")"
   if ! build && ! download; then
     PLAIN_REASON="couldn't download the guided installer. Check the connection and run this again."
-    [[ -z "$REPO_DIR" ]] || say "Couldn't get the guided installer, so this is the plain one."
+    [[ -z "$REPO_DIR" || "${1:-}" == secrets ]] || say "Couldn't get the guided installer, so this is the plain one."
     plain "$@"
   fi
-  if [[ -n "$REPO_DIR" ]]; then
+  if [[ -n "$REPO_DIR" && "${1:-}" != secrets ]]; then
     set -- --engine "$REPO_DIR" "$@"
   fi
   # The terminal by its own name: macOS can't wait for input on /dev/tty itself, so

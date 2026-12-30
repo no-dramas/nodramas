@@ -6,18 +6,31 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/no-dramas/nodramas/internal/secrets"
 )
 
-// The whole way in on a new Mac: install.sh arrives on a pipe, downloads the
-// program, and hands it the terminal. On macOS a program given /dev/tty as its
-// stdin draws its screens and never sees a key, so this presses one.
-func TestInstallScriptStartsAProgramThatHearsKeys(t *testing.T) {
+// newMac is a terminal on a machine with nothing on it, where install.sh has just
+// arrived on a pipe with these arguments.
+type newMac struct {
+	t     *testing.T
+	cmd   *exec.Cmd
+	tty   *os.File
+	home  string
+	mu    sync.Mutex
+	seen  bytes.Buffer
+	ended chan error
+}
+
+func startOnANewMac(t *testing.T, args ...string) *newMac {
+	t.Helper()
 	dir := t.TempDir()
 	release, bin, home := filepath.Join(dir, "release"), filepath.Join(dir, "bin"), filepath.Join(dir, "home")
 	for _, d := range []string{release, bin, home} {
@@ -48,7 +61,7 @@ func TestInstallScriptStartsAProgramThatHearsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c := exec.Command("/bin/bash", "-c", `cat "$1" | /bin/bash -s -- --demo`, "-", script)
+	c := exec.Command("/bin/bash", append([]string{"-c", `f=$1; shift; cat "$f" | /bin/bash -s -- "$@"`, "-", script}, args...)...)
 	c.Dir = home
 	for _, kv := range os.Environ() {
 		if !bytes.HasPrefix([]byte(kv), []byte("REX_")) {
@@ -61,44 +74,93 @@ func TestInstallScriptStartsAProgramThatHearsKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tty.Close()
-
-	var mu sync.Mutex
-	var seen bytes.Buffer
+	m := &newMac{t: t, cmd: c, tty: tty, home: home, ended: make(chan error, 1)}
+	t.Cleanup(func() { _ = tty.Close() })
 	go func() {
 		buf := make([]byte, 4096)
 		for {
 			n, err := tty.Read(buf)
-			mu.Lock()
-			seen.Write(buf[:n])
-			mu.Unlock()
+			m.mu.Lock()
+			m.seen.Write(buf[:n])
+			m.mu.Unlock()
 			if err != nil {
 				return
 			}
 		}
 	}()
-	screen := func() string { mu.Lock(); defer mu.Unlock(); return seen.String() }
-	fail := func(what string) {
-		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-		t.Fatalf("%s\n%q", what, screen())
-	}
+	return m
+}
 
-	for end := time.Now().Add(30 * time.Second); !bytes.Contains([]byte(screen()), []byte("nothing is really installed")); time.Sleep(50 * time.Millisecond) {
+func (m *newMac) screen() string { m.mu.Lock(); defer m.mu.Unlock(); return m.seen.String() }
+
+func (m *newMac) fail(what string) {
+	m.t.Helper()
+	_ = syscall.Kill(-m.cmd.Process.Pid, syscall.SIGKILL)
+	m.t.Fatalf("%s\n%q", what, m.screen())
+}
+
+func (m *newMac) waitFor(text string) {
+	m.t.Helper()
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(m.screen(), text); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
-			fail("the screens never came up")
+			m.fail("never showed " + text)
 		}
 	}
-	if _, err := io.WriteString(tty, "q"); err != nil {
-		t.Fatal(err)
+}
+
+func (m *newMac) press(keys string) {
+	m.t.Helper()
+	if _, err := io.WriteString(m.tty, keys); err != nil {
+		m.t.Fatal(err)
 	}
-	ended := make(chan error, 1)
-	go func() { ended <- c.Wait() }()
+}
+
+func (m *newMac) waitForEnd() {
+	m.t.Helper()
+	go func() { m.ended <- m.cmd.Wait() }()
 	select {
-	case err := <-ended:
+	case err := <-m.ended:
 		if err != nil {
-			fail(err.Error())
+			m.fail(err.Error())
 		}
 	case <-time.After(20 * time.Second):
-		fail("it never heard the q")
+		m.fail("it never heard the last key")
+	}
+}
+
+// The whole way in on a new Mac: install.sh downloads the program and hands it the
+// terminal. On macOS a program given /dev/tty as its stdin draws its screens and
+// never sees a key, so this presses one.
+func TestInstallScriptStartsAProgramThatHearsKeys(t *testing.T) {
+	m := startOnANewMac(t, "--demo")
+	m.waitFor("nothing is really installed")
+	m.press("q")
+	m.waitForEnd()
+}
+
+// The same way in, for the keys a private config repo may need first.
+func TestInstallScriptRestoresSecretsFirst(t *testing.T) {
+	old, dir := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(old, ".netrc"), []byte("a token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const password = "correct horse battery"
+	r, err := secrets.Backup(old, old, []string{".netrc"}, password, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := startOnANewMac(t, "secrets", "restore", r.File)
+	m.waitFor("Password for")
+	m.press(password + "\r")
+	m.waitFor("The password is right")
+	m.press("\r")
+	m.waitFor("1 file restored")
+	m.press("\r")
+	m.waitForEnd()
+	if b, err := os.ReadFile(filepath.Join(m.home, ".netrc")); string(b) != "a token" {
+		t.Errorf("%q %v", b, err)
+	}
+	if strings.Contains(m.screen(), "horse") {
+		t.Error("the password was on the screen")
 	}
 }

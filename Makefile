@@ -19,6 +19,18 @@ install: ## Set up this machine: guided on a Mac, plain on Linux
 install-plain: ## The same install without the screens (what Linux always gets)
 	./bootstrap.sh $(if $(CONFIG),--config "$(CONFIG)")
 
+.PHONY: secrets
+secrets: ## Make an encrypted backup of your keys and tokens
+	./install.sh secrets $(if $(CONFIG),--config "$(CONFIG)")
+
+.PHONY: secrets-restore
+secrets-restore: ## Put them back from that backup
+	./install.sh secrets restore $(if $(FILE),"$(FILE)")
+
+.PHONY: secrets-status
+secrets-status: ## Say whether the last secrets backup is out of date
+	@./install.sh secrets status $(if $(CONFIG),--config "$(CONFIG)")
+
 .PHONY: demo
 demo: ## Show the guided installer's screens, changing nothing (needs go)
 	go run ./cmd/nodramas --demo

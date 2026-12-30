@@ -79,6 +79,11 @@ files. If a changed file contains a secret, tell the user the file and the
 setting's name, not its value, and keep that line out. If the rest of the file is
 worth saving, have the config read the value from an environment variable.
 
+Secrets have their own encrypted backup, outside the repo. Run
+`make -C ~/nodramas secrets-status` and pass on what it says. To make a new backup
+the user runs `make -C ~/nodramas secrets` in their own terminal, because it asks
+for a password. Never ask for that password, type it, or run that command yourself.
+
 ## 3. Let the user pick
 
 Show one short list grouped as edits, packages, apps and new files. For each item

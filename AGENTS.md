@@ -207,6 +207,21 @@ copies a file stays in the roles.
 - `scripts/sudo-askpass.sh` is embedded in the program (`scripts/embed.go`), so
   there is one copy of it.
 
+## Secrets
+
+`nodramas secrets` (`internal/secrets`, screens in `internal/secretsui`) makes and
+restores an encrypted file of keys and tokens. It is separate from the installer
+on purpose: that keeps a log of everything it runs, and a password must never
+reach it.
+
+- **The format is openssl's, and stays that way.** The README's one-line restore
+  has to work on a machine with nothing installed. `TestTheReadmeCommandOpensABackup`
+  runs it with the system's own openssl, which is LibreSSL on a Mac.
+- **Nothing unencrypted is written on the way**, and no screen, error or log shows
+  a password or what is in a file. File names are fine.
+- **The person types the password here.** Never take it as an argument or from the
+  environment, and never let an agent handle it.
+
 A new Mac has no Go, so `install.sh` downloads the program from the latest
 release. `release.yml` makes one whenever a change to it reaches `main`. In a
 checkout with Go installed, it is built from there.
