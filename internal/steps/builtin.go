@@ -532,7 +532,7 @@ func (m *Machine) playbook(ctx context.Context, tags string, report func(Progres
 		}
 		defer f.Close()
 		r := bufio.NewReader(f)
-		part := ""
+		part, ended := "", false
 		for {
 			line, err := r.ReadString('\n')
 			part += line
@@ -543,9 +543,14 @@ func (m *Machine) playbook(ctx context.Context, tags string, report func(Progres
 				part = ""
 				continue
 			}
+			if ended {
+				return
+			}
 			select {
 			case <-stop:
-				return
+				// The reason it failed is often the last thing written, so read
+				// once more.
+				ended = true
 			case <-time.After(200 * time.Millisecond):
 			}
 		}
