@@ -93,6 +93,11 @@ section "The engine ships no config"
 assert_empty "no dotfiles/ or agents/ at the engine root" \
   "$(git ls-files 'dotfiles/*' 'agents/*' 'packages.yml' 2>/dev/null | head -5)"
 
+# The one exception, and it stays one: the skill for updating a config repo. It is
+# about this engine, not about anyone's setup.
+assert_eq "the engine ships its own skill and no other" \
+  "skills/nodramas-config/SKILL.md" "$(git ls-files 'skills/*')"
+
 # The two var files that used to hold the path maps. Data living in engine
 # directories is exactly what the split moved out; a new one is the same mistake
 # wearing the old name.

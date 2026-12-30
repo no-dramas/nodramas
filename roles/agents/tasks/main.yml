@@ -177,3 +177,30 @@
         - item.stat.islnk | default(false)
         - (item.stat.lnk_target | default('')).startswith(claude_skill_dir.source ~ '/')
         - (item.stat.path | basename) not in (shared_skills.files | map(attribute='path') | map('basename') | list)
+
+# The one thing the engine itself puts in $HOME: the skill that drives this
+# engine. It is the tool's own manual, the same for everyone, so it has no place
+# in anybody's config repo, where every copy would go stale.
+#
+# Straight into Claude's dir, as a real directory. In ~/.agents/skills the prune
+# above would delete it on every run and this would put it back, forever.
+#
+# Leave it out if a link is in the way. A linked skill is the config repo's own
+# version, which wins. A linked skills dir leads somewhere the manifest didn't ask
+# us to manage, and a copy would be written through it.
+- name: Check for links where the nodramas skill goes
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop:
+    - "{{ claude_home }}/skills"
+    - "{{ claude_home }}/skills/nodramas-config"
+  register: nodramas_skill_paths
+
+- name: Install the skill for updating a config repo
+  ansible.builtin.copy:
+    src: "{{ repo_root }}/skills/nodramas-config/"
+    dest: "{{ claude_home }}/skills/nodramas-config/"
+    mode: "0644"
+    directory_mode: "0755"
+  when: nodramas_skill_paths.results | selectattr('stat.islnk', 'defined') | selectattr('stat.islnk') | list | length == 0

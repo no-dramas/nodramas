@@ -65,6 +65,17 @@ own skills into `~/.claude/skills/`, that stays a **real directory**, and each
 shared skill is symlinked in beside whatever Claude put there — so the two
 coexist, and only the links nodramas created are ever pruned.
 
+### Let Claude do it
+
+`make install` also gives Claude Code a skill for this. On any machine it has set
+up, tell Claude "update my nodramas config". It compares the machine with your
+config repo, including packages and apps you installed by hand, asks what to keep,
+and opens a pull request. If your config folder isn't a git repo or has nowhere to
+push to, it sets up the first and offers a private GitHub repo for the second.
+
+It starts from `make compare`, which you can run yourself. That changes neither
+the machine nor your checkout, and it prints names only, never file contents.
+
 ## Quickstart
 
 **Already have a config repo?** On a Mac, one command starts a guided install that

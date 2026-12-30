@@ -225,8 +225,12 @@ claude_trees: []
 claude_symlinks:
   - src: "{{ agents_home }}/AGENTS.md"
     dest: "{{ claude_home }}/CLAUDE.md"
-  - src: "{{ agents_home }}/skills"
-    dest: "{{ claude_home }}/skills"
+
+# Skills are linked one by one instead: Claude installs its own into
+# ~/.claude/skills, so that has to stay a real directory.
+claude_skill_dir:
+  source: "{{ agents_home }}/skills"
+  dest: "{{ claude_home }}/skills"
 HEADER
 } > "${DIR}/config.yml"
 info "config.yml         ${live_count} live entries, the rest commented out"
@@ -251,7 +255,7 @@ homebrew:
   formulae:
 HEADER
   if command -v brew > /dev/null 2>&1; then
-    brew leaves 2> /dev/null | sed 's/^/    - /'
+    { brew leaves 2> /dev/null || true; } | sed 's/^/    - /'
   else
     printf '    # brew was not on PATH when this was generated — add formulae here.\n'
     printf '    - zsh\n'
@@ -402,6 +406,10 @@ cat <<EOF
 
            git -C ${DIR} status
            git -C ${DIR} add -A && git -C ${DIR} commit -m "feat: initial config"
+
+    ${BOLD}5.${RESET} Keep a copy off this machine, in a private repo:
+
+           gh repo create nodramas-config --private --source ${DIR} --push
 
     Check it any time with:  ${REPO_DIR}/tests/lint-config.sh ${DIR}
     See the whole contract:  cd ${REPO_DIR} && make requirements
