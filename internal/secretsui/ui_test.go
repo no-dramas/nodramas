@@ -2,6 +2,7 @@ package secretsui
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -117,6 +118,51 @@ func TestPasswordsMustMatchAndBeLong(t *testing.T) {
 	}
 }
 
+func TestAddAFileAndPushTheList(t *testing.T) {
+	h := home(t)
+	repo, remote := filepath.Join(h, "repo"), t.TempDir()
+	cfg := filepath.Join(t.TempDir(), "gitconfig")
+	_ = os.WriteFile(cfg, []byte("[user]\nname = T\nemail = t@example.com\n"), 0o600)
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	git := func(dir string, args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+		return string(out)
+	}
+	git(remote, "init", "-q", "--bare")
+	git(repo, "init", "-q", "-b", "main")
+	git(repo, "remote", "add", "origin", remote)
+	_ = os.WriteFile(filepath.Join(h, "quiet"), []byte("SECRET"), 0o600)
+
+	m := New(Config{Home: h, StateDir: filepath.Join(h, "state"), ListFile: filepath.Join(repo, secrets.ListName), Status: secrets.Status{Never: true}})
+	typed(m, "a~/nope")
+	press(m, tea.KeyEnter)
+	if m.screen != adding || m.problem == "" {
+		t.Fatal("added something that isn't there")
+	}
+	send(m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	typed(m, "~/quiet") // with a q, which quits elsewhere
+	press(m, tea.KeyEnter)
+	press(m, tea.KeyEnter)
+	press(m, tea.KeyEnter)
+	typed(m, pw)
+	press(m, tea.KeyEnter)
+	typed(m, pw)
+	press(m, tea.KeyEnter)
+	if m.screen != done || !strings.Contains(m.content(), "[c]") {
+		t.Fatalf("on screen %d: %s", m.screen, m.content())
+	}
+	typed(m, "c")
+	if m.saved == "" || strings.Contains(m.content(), "[c]") {
+		t.Fatal(m.content())
+	}
+	if got := git(remote, "show", "main:secrets.txt"); !strings.HasSuffix(got, "\n.ssh\n.netrc\nquiet\n") {
+		t.Errorf("%q", got)
+	}
+}
+
 // Every size, every screen: a row too wide or one too many wrecks the picture.
 // And no screen may show a password or what is in a file.
 func TestScreensFitTheWindowAndShowNoSecrets(t *testing.T) {
@@ -133,6 +179,8 @@ func TestScreensFitTheWindowAndShowNoSecrets(t *testing.T) {
 		o.Different = append(o.Different, strings.Repeat("long/", 10+i))
 		b.items = append(b.items, secrets.Item{Path: strings.Repeat("long/", 10+i), On: true})
 	}
+	b.path = strings.Repeat("long/", 40)
+	b.repo = secrets.Repo{Git: true, Unsaved: true, Branch: strings.Repeat("long", 40), Remote: "origin", Others: 3}
 	for _, restore := range []bool{false, true} {
 		for s := choose; s <= done; s++ {
 			for _, problem := range []string{"", strings.Repeat("Something went wrong. ", 8)} {

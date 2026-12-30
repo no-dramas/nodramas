@@ -219,6 +219,11 @@ reach it.
   runs it with the system's own openssl, which is LibreSSL on a Mac.
 - **Nothing unencrypted is written on the way**, and no screen, error or log shows
   a password or what is in a file. File names are fine.
+- **`internal/secrets/known.go` is the list of usual places.** Mark a session that
+  signing in again replaces as `signIn`, and give a file that often holds no secret an
+  `only` pattern. A tool that uses the macOS Keychain has no file to add.
+- **Git gets `secrets.txt` and nothing else**, when the person asks. `SaveList`
+  commits that one path, whatever else is staged, and never forces a push.
 - **The person types the password here.** Never take it as an argument or from the
   environment, and never let an agent handle it.
 
