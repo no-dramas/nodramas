@@ -149,9 +149,10 @@ func run() error {
 			runner.Run(ctx)
 		}()
 	}
+	pane := ""
 	if term.InRex() {
 		term.ForgetPaneSize(out.Path())
-		if err := term.OpenRexPane(ctx, out); err != nil {
+		if pane, err = term.OpenRexPane(ctx, out); err != nil {
 			out.Say("Couldn't open a second Rex terminal, so the output is here instead: %v", err)
 		} else {
 			c.Pane = paneOpened(out)
@@ -174,6 +175,16 @@ func run() error {
 	}
 
 	_, err = tea.NewProgram(ui.New(c)).Run()
+	if pane != "" {
+		// The output outlives this. Go there now, to see a running command stop.
+		_ = term.FocusRexPane(context.Background(), pane)
+	}
+	stopping := ""
+	for _, s := range runner.Steps() {
+		if s.Status == steps.Running {
+			stopping = s.Title
+		}
+	}
 	cancel()
 	if started {
 		// Give a running command the chance to stop cleanly.
@@ -182,6 +193,9 @@ func run() error {
 		case <-time.After(6 * time.Second):
 		}
 		runner.Settle(6 * time.Second)
+	}
+	if stopping != "" {
+		out.Say("\r\nStopped during %s, because you quit. Running this again carries on from here.", stopping)
 	}
 	if err != nil {
 		return err
