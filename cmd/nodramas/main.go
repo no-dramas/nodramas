@@ -38,6 +38,12 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "secrets" {
+		if err := runSecrets(os.Args[2:]); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if err := run(); err != nil {
 		fail(err)
 	}

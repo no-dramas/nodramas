@@ -263,6 +263,37 @@ func TestTracker(t *testing.T) {
 	}
 }
 
+// A package that fails right before the playbook ends is still named.
+func TestAFailureAtTheVeryEndIsReported(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.MkdirAll(home+"/.local/bin", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const fake = `#!/bin/bash
+echo '{"event":"plan","items":["tree"]}' >> "$NODRAMAS_PROGRESS"
+sleep 0.3
+echo '{"event":"item","item":"tree","ok":false,"message":"timed out"}' >> "$NODRAMAS_PROGRESS"
+exit 2
+`
+	if err := os.WriteFile(home+"/.local/bin/ansible-playbook", []byte(fake), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, err := term.NewOutput(home + "/out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := OpenStore(home + "/s")
+	m, err := NewMachine(Options{Engine: home, Config: home, StateDir: home}, out, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = m.playbook(context.Background(), "packages", func(Progress) {})
+	if err == nil || !strings.HasPrefix(err.Error(), "tree didn't install") {
+		t.Errorf("it said: %v", err)
+	}
+}
+
 func TestHasIOS(t *testing.T) {
 	const f = `{"runtimes":[{"identifier":"com.apple.CoreSimulator.SimRuntime.%s","isAvailable":true}]}`
 	if !hasIOS(strings.Replace(f, "%s", "iOS-27-1", 1)) || hasIOS(strings.Replace(f, "%s", "watchOS-27-1", 1)) || hasIOS("") {
