@@ -64,7 +64,7 @@ func run() error {
 	if runtime.GOOS != "darwin" && !*isDemo {
 		return errors.New("the guided install is for macOS. On Linux, run ./bootstrap.sh")
 	}
-	if os.Getuid() == 0 {
+	if os.Getuid() == 0 && !*isDemo {
 		return errors.New("don't run this with sudo. It asks for your password when it needs it")
 	}
 	if !xterm.IsTerminal(os.Stdin.Fd()) || !xterm.IsTerminal(os.Stdout.Fd()) {

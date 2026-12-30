@@ -211,13 +211,29 @@ func (r *Runner) runnable(it *item) bool {
 		return false
 	}
 	for _, id := range it.After {
-		n := r.find(id)
-		if n == nil || n.Status == Done || n.Status == Later || n.Status == Failed || (n.Status == Yours && n.Started) {
-			continue
+		if n := r.find(id); n != nil && !r.outOfTheWay(n) {
+			return false
 		}
-		return false
 	}
 	return true
+}
+
+func (r *Runner) outOfTheWay(it *item) bool {
+	switch it.Status {
+	case Done, Later, Failed:
+		return true
+	case Yours:
+		return it.Started
+	case Waiting:
+		// It can't start until something it needs is done, and that is itself put
+		// off or being watched. Waiting for it could be for ever.
+		for _, id := range it.Needs {
+			if n := r.find(id); n != nil && n.Status != Done && r.outOfTheWay(n) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Hold keeps the work from starting until Resume, so someone coming back can see

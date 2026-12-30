@@ -16,7 +16,8 @@ concurrency: release
 
 jobs:
   release:
-    runs-on: macos-latest
+    # Not a Mac: Go builds for one from anywhere, and GitHub's can take hours to get.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

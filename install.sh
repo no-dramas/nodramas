@@ -67,7 +67,7 @@ download() {
 main() {
   PLAIN_REASON="the guided install is for macOS."
   [[ "$(uname -s)" == "Darwin" ]] || plain "$@"
-  # Under curl | bash, stdin is this script. The person is still at /dev/tty.
+  # Under curl | bash, stdin is this script. The person is still at the terminal.
   PLAIN_REASON="there is no terminal to show the guided install in."
   { [[ -t 1 ]] && : < /dev/tty; } 2> /dev/null || plain "$@"
 
@@ -80,7 +80,11 @@ main() {
   if [[ -n "$REPO_DIR" ]]; then
     set -- --engine "$REPO_DIR" "$@"
   fi
-  exec "$BIN" "$@" < /dev/tty
+  # The terminal by its own name: macOS can't wait for input on /dev/tty itself, so
+  # the program would never see a key.
+  local terminal
+  { terminal="$(tty <&3)"; } 3>&1
+  exec "$BIN" "$@" < "$terminal"
 }
 
 main "$@"

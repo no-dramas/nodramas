@@ -173,6 +173,39 @@ func TestWhatIsPutOffIsOfferedOnceMore(t *testing.T) {
 	waitFor(t, "remembered", again.Finished)
 }
 
+// Xcode is a download of hours: the steps after "Finish Xcode" can't wait for it,
+// and must not be lost when it is put off for good.
+func TestAStepThatCantStartYetDoesntHoldUpTheRest(t *testing.T) {
+	list := func() []Step {
+		no := func(context.Context) bool { return false }
+		return []Step{
+			{ID: "xcode", Kind: Manual, Check: no},
+			{ID: "licence", Kind: Manual, Check: no, Needs: []string{"xcode"}},
+			{ID: "finish", Needs: []string{"xcode", "licence"}, Run: ok},
+			{ID: "mine", After: []string{"finish"}, Run: ok},
+		}
+	}
+	for name, act := range map[string]func(*Runner){
+		"started": func(r *Runner) { r.Start("xcode") },
+		"put off": func(r *Runner) { r.PutOff("xcode") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRunner(t, filepath.Join(t.TempDir(), "s"), list()...)
+			start(t, r)
+			waitFor(t, "asks for xcode", func() bool { return status(r, "xcode") == Yours })
+			time.Sleep(20 * time.Millisecond)
+			if status(r, "mine") != Waiting {
+				t.Fatal("it went ahead before the person had seen the step before it")
+			}
+			act(r)
+			waitFor(t, "mine runs", func() bool { return status(r, "mine") == Done })
+			if status(r, "finish") != Waiting {
+				t.Error("finish ran without xcode")
+			}
+		})
+	}
+}
+
 func TestSettingsBringTheRestOfTheList(t *testing.T) {
 	var r *Runner
 	r = newRunner(t, filepath.Join(t.TempDir(), "s"), Step{ID: "settings", Run: ok, OnDone: func() { r.Add(Step{ID: "more", Run: ok}) }})
