@@ -247,12 +247,14 @@ show_next_steps() {
     case "$arg" in --check|-C) return 0 ;; esac
   done
   file="$(config_repo_path)/next-steps.md"
+  # steps.yml is the same list for the guided installer. It reads well enough.
+  [[ -f "$file" ]] || file="$(config_repo_path)/steps.yml"
   [[ -f "$file" ]] || return 0
 
   step "Next steps"
   # On stdin, not as an argument: under curl | bash stdin is this script, and glow
   # reads a piped stdin in preference to the file it was given.
-  if command -v glow >/dev/null 2>&1 && glow - < "$file" 2>/dev/null; then
+  if [[ "$file" == *.md ]] && command -v glow >/dev/null 2>&1 && glow - < "$file" 2>/dev/null; then
     return 0
   fi
   cat "$file"

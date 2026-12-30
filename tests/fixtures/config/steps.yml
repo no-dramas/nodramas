@@ -1,0 +1,19 @@
+# What is left once the packages and dotfiles are in, for the guided installer.
+#
+# Each step has a title and exactly one of:
+#   run        the installer runs it
+#   terminal   the same, for a command that asks questions
+#   do         something only a person can do
+# and optionally:
+#   check      a command that succeeds once the step is done
+#   open       a link, or the name of an app, for the "o" key
+#
+# At the top, `xcode: true` adds installing Xcode and everything after it, and
+# `rex: true` suggests running the install from Rex.
+steps:
+  - title: Make a projects folder
+    run: mkdir -p ~/projects
+    check: test -d ~/projects
+  - title: Sign in to your browser
+    do: Open Safari and sign in.
+    open: Safari

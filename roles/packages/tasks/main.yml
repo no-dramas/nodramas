@@ -1,18 +1,45 @@
 ---
-# The module takes the whole list in one call, which is a single `brew`
-# invocation instead of one per formula. macos_formulae is apart because one
-# formula that doesn't support Linux would fail that whole call there.
+# One package at a time, so one that fails doesn't take the rest with it, and the
+# guided installer can say how far along it is. Only what is missing: asking the
+# module about each of 40 installed packages takes a minute to change nothing.
+- name: See which formulae are installed
+  ansible.builtin.command: "{{ brew_prefix }}/bin/brew list --formula -1"
+  register: packages_formulae_present
+  changed_when: false
+  check_mode: false
+
+- name: See which casks are installed
+  ansible.builtin.command: "{{ brew_prefix }}/bin/brew list --cask -1"
+  register: packages_casks_present
+  changed_when: false
+  check_mode: false
+  when: is_macos
+
+- name: Work out what is missing
+  ansible.builtin.set_fact:
+    # macos_formulae: some build only on macOS, and Homebrew stops at one of them
+    # on Linux.
+    packages_formulae: "{{ (homebrew.formulae | default([], true) + (homebrew.macos_formulae | default([], true) if is_macos else [])) | reject('in', packages_formulae_present.stdout_lines) | list }}"
+    # Casks are macOS-only — Linuxbrew has no cask support.
+    packages_casks: "{{ (homebrew.casks | default([], true) | reject('in', packages_casks_present.stdout_lines) | list) if is_macos else [] }}"
+
+- name: Say what will be installed
+  ansible.builtin.set_fact:
+    packages_plan: "{{ packages_formulae + packages_casks }}"
+
 - name: Install Homebrew formulae
   community.general.homebrew:
-    name: "{{ homebrew.formulae + ((homebrew.macos_formulae | default([], true)) if is_macos else []) }}"
+    name: "{{ item }}"
     state: present
   environment:
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
+  loop: "{{ packages_formulae }}"
+  register: packages_formulae_result
+  ignore_errors: true  # reported below, once the casks have had their turn
 
-# Casks are macOS-only — Linuxbrew has no cask support.
 - name: Install Homebrew casks
   community.general.homebrew_cask:
-    name: "{{ homebrew.casks }}"
+    name: "{{ item }}"
     state: present
     # Take over an app that was installed by hand. Without this, brew stops the
     # whole run with "there is already an App at ...".
@@ -21,6 +48,20 @@
     PATH: "{{ brew_prefix }}/bin:{{ ansible_facts['env']['PATH'] }}"
     # Some casks are a .pkg, which brew installs with sudo.
     SUDO_ASKPASS: "{{ sudo_askpass }}"
-  when:
-    - is_macos
-    - homebrew.casks | default([]) | length > 0
+  loop: "{{ packages_casks }}"
+  register: packages_casks_result
+  ignore_errors: true
+
+- name: Stop if a package failed
+  ansible.builtin.fail:
+    msg: |-
+      These didn't install, and everything else did: {{ packages_failed | map(attribute='item') | join(', ') }}
+      {% for f in packages_failed %}
+      {{ f.item }}: {{ f.msg | default('no reason given') }}
+      {% endfor %}
+      Re-run to try them again.
+  vars:
+    packages_failed: >-
+      {{ ((packages_formulae_result.results | default([])) + (packages_casks_result.results | default([])))
+         | selectattr('failed', 'defined') | selectattr('failed') | list }}
+  when: packages_failed | length > 0

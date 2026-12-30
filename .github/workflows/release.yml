@@ -1,0 +1,43 @@
+name: Release the guided installer
+
+# A new Mac has no Go to build it with, so install.sh downloads it from the latest
+# release. Every change that reaches main makes one.
+
+on:
+  push:
+    branches: [main]
+    paths: ["cmd/**", "internal/**", "scripts/**", "go.mod", "go.sum", ".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    # Not a Mac: Go builds for one from anywhere, and GitHub's can take hours to get.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+      - name: Build
+        run: |
+          mkdir dist
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$arch \
+              go build -trimpath -ldflags="-s -w" -o "dist/nodramas-darwin-$arch" ./cmd/nodramas
+          done
+          cd dist
+          for f in nodramas-darwin-*; do shasum -a 256 "$f" > "$f.sha256"; done
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "installer-${{ github.run_number }}" dist/*
+          --target "$GITHUB_SHA" --latest
+          --title "Guided installer ${{ github.run_number }}"
+          --notes "Built from $GITHUB_SHA. install.sh downloads this."

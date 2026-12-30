@@ -1,4 +1,5 @@
 *.retry
+__pycache__/
 .ansible_facts/
 tmp/
 .tmp/
