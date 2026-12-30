@@ -164,3 +164,20 @@ func TestInstallScriptRestoresSecretsFirst(t *testing.T) {
 		t.Error("the password was on the screen")
 	}
 }
+
+// An agent runs this one, with no terminal, on a Mac whose program may be older.
+func TestSecretsStatusReplacesAProgramThatIsTooOld(t *testing.T) {
+	m := startOnANewMac(t, "secrets", "status")
+	m.waitFor("No backup has been made")
+	m.waitForEnd()
+	bin := filepath.Join(m.home, ".local", "bin", "nodramas")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho too old >&2; exit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command(m.cmd.Args[0], m.cmd.Args[1:]...)
+	c.Dir, c.Env = m.cmd.Dir, m.cmd.Env
+	out, err := c.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "No backup has been made") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

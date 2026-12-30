@@ -84,8 +84,13 @@ main() {
     fi
     plain "$@"
   fi
-  # Asks nothing and draws nothing, so it can do without a terminal.
-  if [[ "${1:-}" == secrets && "${2:-}" == status && -x "$BIN" ]]; then
+  # Asks nothing and draws nothing, so it can do without a terminal. The program
+  # already here may be too old to know it.
+  if [[ "${1:-}" == secrets && "${2:-}" == status ]]; then
+    if [[ -x "$BIN" ]] && "$BIN" "$@" 2> /dev/null; then exit 0; fi
+    mkdir -p "$(dirname -- "$BIN")"
+    PLAIN_REASON="couldn't download the program. Check the connection and run this again."
+    { build || download; } >&2 || plain "$@"
     exec "$BIN" "$@"
   fi
   # Under curl | bash, stdin is this script. The person is still at the terminal.

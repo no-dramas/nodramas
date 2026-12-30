@@ -158,9 +158,9 @@ printed. The branch stays.
 
 ## 6. Tell the user
 
-Give the pull request link, or say it is committed on this computer only, what it saves, and which edits they chose not to save,
-since the next install overwrites those. After merging, this brings the computer
-up to date:
+Give the pull request link, or say it is committed on this computer only. Say what
+it saves, and which edits they chose not to save, since the next install overwrites
+those. After merging, this brings the computer up to date:
 
 ```bash
 git -C ~/nodramas-config pull --ff-only && make -C ~/nodramas install

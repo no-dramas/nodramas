@@ -206,6 +206,19 @@ func TestNothingIsWrittenOutsideTheHomeFolder(t *testing.T) {
 	}
 }
 
+// Reading the file first must not make the folder look finished.
+func TestAFolderListedAfterAFileInItIsWhole(t *testing.T) {
+	home, _ := machine(t)
+	r := backup(t, home, []string{".aws/credentials", ".aws", ".aws"})
+	o, err := Open(t.TempDir(), r.File, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".aws/credentials", ".aws/other"}; !reflect.DeepEqual(o.New, want) {
+		t.Errorf("it holds %v", o.New)
+	}
+}
+
 func TestTheBackupBeforeIsKept(t *testing.T) {
 	home, list := machine(t)
 	dir := t.TempDir()

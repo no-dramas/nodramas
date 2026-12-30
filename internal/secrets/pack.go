@@ -46,7 +46,7 @@ func ownState(name string) bool {
 // collect reads everything under the listed paths. A link is followed: what
 // matters is the secret, not where this machine happens to keep it.
 func collect(home string, paths []string) (files, dirs []file, skipped []string, err error) {
-	seen := map[string]bool{}
+	seen, walked := map[string]bool{}, map[string]bool{}
 	size := 0
 	addDir := func(name string) error {
 		if name == "." || seen[name] {
@@ -62,7 +62,7 @@ func collect(home string, paths []string) (files, dirs []file, skipped []string,
 	}
 	var add func(name string, top bool) error
 	add = func(name string, top bool) error {
-		if seen[name] || ownState(name) {
+		if ownState(name) {
 			return nil
 		}
 		full := filepath.Join(home, name)
@@ -76,6 +76,11 @@ func collect(home string, paths []string) (files, dirs []file, skipped []string,
 		}
 		switch {
 		case st.IsDir():
+			// Not seen: that is also true of a folder only here as a file's parent.
+			if walked[name] {
+				return nil
+			}
+			walked[name] = true
 			if l, err := os.Lstat(full); err == nil && l.Mode()&fs.ModeSymlink != 0 && !top {
 				// Following these could go round in circles.
 				skipped = append(skipped, name+" (a link to another folder)")
@@ -94,6 +99,9 @@ func collect(home string, paths []string) (files, dirs []file, skipped []string,
 				}
 			}
 		case st.Mode().IsRegular():
+			if seen[name] {
+				return nil
+			}
 			if size += int(st.Size()); size > limit {
 				return fmt.Errorf("that is more than %d MB. Is there something in the list that isn't a secret?", limit>>20)
 			}
